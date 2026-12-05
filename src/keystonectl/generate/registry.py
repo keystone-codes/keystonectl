@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from keystonectl.generate.identity import identity_alg
+
 REGISTRY_HEADER = "# Managed by keystonectl: entries are preserved, comments are not.\n"
 
 
@@ -60,15 +62,17 @@ def merge_registry_entries(
 def registry_entry(
     manifest: Mapping[str, Any], *, namespace: str, registry_name: str
 ) -> dict[str, Any]:
+    auth: dict[str, str] = {"bearer_env": bearer_env_name(namespace)}
+    if identity_alg(manifest) == "ES256":
+        auth["identity_alg"] = "ES256"
+    else:
+        auth["identity_secret_env"] = identity_env_name(namespace)
     return {
         "name": registry_name,
         "url": registry_url(manifest),
         "namespace": namespace,
         "enabled": True,
-        "auth": {
-            "bearer_env": bearer_env_name(namespace),
-            "identity_secret_env": identity_env_name(namespace),
-        },
+        "auth": auth,
     }
 
 

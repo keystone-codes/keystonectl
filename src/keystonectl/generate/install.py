@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,12 @@ from keystonectl.generate.docker import (
     run,
 )
 from keystonectl.generate.files import atomic_write, write_backup
+from keystonectl.generate.identity import (
+    es256_live_problem,
+    es256_static_problem,
+    es256_target,
+    identity_alg,
+)
 from keystonectl.generate.namespace import env_name_reason, namespace_reason
 from keystonectl.generate.packages_file import (
     compose_is_old,
@@ -70,6 +76,7 @@ from keystonectl.generate.validators import (
 from keystonectl.keystone_mcp_rules import MAX_REGISTRY_ENTRIES
 from keystonectl.layout import (
     LayoutError,
+    drop_managed_env_keys,
     env_assigned_outside_managed_block,
     managed_env_values,
     replace_managed_env_block,
@@ -333,10 +340,17 @@ def _budget(manifest: Mapping[str, Any]) -> float:
     return float(best + 60)
 
 
-def _write_env_values(path: Path, values: Mapping[str, str], undo: _Undo) -> None:
+def _write_env_values(
+    path: Path,
+    values: Mapping[str, str],
+    undo: _Undo,
+    *,
+    remove: Iterable[str] = (),
+) -> None:
     undo.remember(path)
-    if values:
-        upsert_env(path, values)
+    dropped = list(remove)
+    if values or dropped:
+        upsert_env(path, values, remove=dropped)
     elif not path.exists():
         upsert_env(path, {})
 
@@ -498,6 +512,8 @@ def _gateway_secrets(
     plan = placement(manifest)
     if plan.mcp is None:
         return {}
+    if identity_alg(manifest) == "ES256":
+        return _gateway_secrets_es256(ctx, manifest, namespace, registry_name, undo)
     mcp = manifest["mcp"]
     identity = manifest.get("identity") if isinstance(manifest.get("identity"), dict) else {}
     bearer_key = str(mcp["bearer_env"])
@@ -518,6 +534,85 @@ def _gateway_secrets(
         facade[audience_key] = registry_name
     _write_env_values(mcp_path, facade, undo)
     return {bearer_name: bearer, identity_name: identity_value}
+
+
+def _gateway_secrets_es256(
+    ctx: Context,
+    manifest: Mapping[str, Any],
+    namespace: str,
+    registry_name: str,
+    undo: _Undo,
+) -> dict[str, str]:
+    """Facade receives the JWKS URL, the issuer, and the registry name. No identity secret."""
+
+    plan = placement(manifest)
+    if plan.mcp is None:
+        return {}
+    target = es256_target(ctx)
+    if isinstance(target, Resolution):
+        _fail(ctx, str(target.error_id), target.message, hint=target.hint)
+        return {}
+    mcp = manifest["mcp"]
+    identity = manifest.get("identity") if isinstance(manifest.get("identity"), dict) else {}
+    bearer_key = str(mcp["bearer_env"])
+    audience_key = str(identity.get("audience_env") or "")
+    jwks_key = str(identity.get("jwks_url_env") or "")
+    issuer_key = str(identity.get("issuer_env") or "")
+    mcp_path = ctx.root / plan.mcp
+    root_env = ctx.root / ".env"
+    bearer_name = bearer_env_name(namespace)
+    bearer = _shared_secret(ctx, [(mcp_path, bearer_key), (root_env, bearer_name)])
+    facade: dict[str, str] = {}
+    if bearer_key:
+        facade[bearer_key] = bearer
+    if jwks_key:
+        facade[jwks_key] = target.jwks_url
+    if issuer_key:
+        facade[issuer_key] = target.issuer
+    if audience_key:
+        facade[audience_key] = registry_name
+    stale = [key for key in read_env(mcp_path) if key not in facade]
+    _write_env_values(mcp_path, facade, undo, remove=stale)
+    _drop_managed_identity_secret(ctx, namespace, undo)
+    return {bearer_name: bearer}
+
+
+def _drop_managed_identity_secret(ctx: Context, namespace: str, undo: _Undo) -> None:
+    """Remove an HS256 identity secret left in the managed block. Record the file for undo."""
+
+    path = ctx.root / ".env"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    updated = drop_managed_env_keys(text, {identity_env_name(namespace)})
+    if updated == text:
+        return
+    undo.remember(path)
+    atomic_write(path, updated.encode("utf-8"), mode=0o600)
+
+
+def _es256_refused(ctx: Context, *, live: bool) -> bool:
+    """Return True when an ES256 package must not be installed. Sets ``ctx.failure``."""
+
+    target = es256_target(ctx)
+    if isinstance(target, Resolution):
+        _fail(ctx, str(target.error_id), target.message, hint=target.hint)
+        return True
+    problem = es256_static_problem(ctx)
+    if problem is not None:
+        _fail(ctx, str(problem.error_id), problem.message, hint=problem.hint)
+        return True
+    if not live:
+        return False
+    project = str(_layout(ctx).get("project") or "")
+    if not _keystone_running(ctx, project):
+        ctx.extra_warnings.append(warning("identity_jwks_unchecked"))
+        return False
+    problem = es256_live_problem(ctx, target)
+    if problem is not None:
+        _fail(ctx, str(problem.error_id), problem.message, hint=problem.hint)
+        return True
+    return False
 
 
 def _shared_secret(ctx: Context, slots: list[tuple[Path, str]]) -> str:
@@ -1322,7 +1417,10 @@ def _save_service(
     if isinstance(env, dict):
         env["files"] = list(plan.files)
         if namespace:
-            env["keystone"] = [bearer_env_name(namespace), identity_env_name(namespace)]
+            names = [bearer_env_name(namespace)]
+            if identity_alg(manifest) != "ES256":
+                names.append(identity_env_name(namespace))
+            env["keystone"] = names
         env["generated"] = [item.name for item in plan.secrets if item.generate_bytes]
     entry["registry_name"] = registry_name
     entry["namespace"] = namespace
@@ -1554,6 +1652,8 @@ def install_service(ctx: Context) -> None:
         if registry_name not in names and len(entries) >= MAX_REGISTRY_ENTRIES:
             _fail(ctx, "registry_full", ERRORS["registry_full"].title)
             return
+    if namespace and identity_alg(manifest) == "ES256" and _es256_refused(ctx, live=True):
+        return
     if service_install_would_rerun(ctx):
         ctx.rerun = True
         entry = _service(ctx.lock, name)
@@ -1640,6 +1740,8 @@ def _materialise(
     if public_base:
         _write_env_values(ctx.root / plan.shared, public_base, undo)
     root_values: dict[str, str] = {}
+    env_path = ctx.root / ".env"
+    env_before = env_path.read_text(encoding="utf-8") if env_path.is_file() else ""
     if namespace and registry_name:
         root_values = _gateway_secrets(ctx, manifest, namespace, registry_name, undo)
         if ctx.failure is not None:
@@ -1659,8 +1761,6 @@ def _materialise(
                 root_values[insecure] = "true"
     root_env_changed = False
     if root_values:
-        env_path = ctx.root / ".env"
-        env_before = env_path.read_text(encoding="utf-8") if env_path.is_file() else ""
         _write_root_env(ctx, root_values, undo)
         if ctx.failure is not None:
             return
@@ -1790,6 +1890,8 @@ class ComposeDeployer:
                     "status": "planned",
                 }
             )
+            if identity_alg(manifest) == "ES256":
+                _es256_refused(ctx, live=False)
         return StepPlan(actions=actions, questions=_env_questions(ctx, manifest))
 
     def install_service(self, ctx: Context) -> None:

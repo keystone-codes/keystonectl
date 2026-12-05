@@ -208,11 +208,17 @@ def _registry_checks(paths: Paths, lock: Mapping[str, Any]) -> list[dict[str, st
             )
             continue
         auth = entry.get("auth") if isinstance(entry.get("auth"), dict) else {}
+        managed = service.get("managed")
+        bearer_want = _keystone_env(service, "_BEARER")
+        secret_want = _keystone_env(service, "_IDENTITY_SECRET")
+        es256 = (
+            managed in {"generated", "ejected"} and bearer_want is not None and secret_want is None
+        )
         expected = {
             "namespace": service.get("namespace"),
             "url": service.get("url"),
-            "bearer_env": _keystone_env(service, "_BEARER"),
-            "identity_secret_env": _keystone_env(service, "_IDENTITY_SECRET"),
+            "bearer_env": bearer_want,
+            "identity_secret_env": None if es256 else secret_want,
         }
         actual = {
             "namespace": entry.get("namespace"),
@@ -227,6 +233,17 @@ def _registry_checks(paths: Paths, lock: Mapping[str, Any]) -> list[dict[str, st
                         "registry_entry",
                         "error",
                         f"Registry entry {registry_name} {field_name} does not match the lock.",
+                    )
+                )
+        if managed != "remote":
+            alg = auth.get("identity_alg")
+            wanted_alg = "ES256" if es256 else None
+            if alg != wanted_alg:
+                checks.append(
+                    _item(
+                        "registry_entry",
+                        "error",
+                        f"Registry entry {registry_name} identity_alg does not match the lock.",
                     )
                 )
     for entry in entries:

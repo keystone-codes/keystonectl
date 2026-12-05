@@ -76,7 +76,10 @@ These fields are rejected on a resource.
 | `mcp.bearer_env` | yes, if `mcp` | variable on the facade that receives the bearer keystone-mcp sends as `Authorization: Bearer` | |
 | `identity` | yes if `mcp` is set; forbidden otherwise | | |
 | `identity.signed_assertion` | yes | `required`. The service verifies `X-Keystone-Identity` | |
-| `identity.secret_env` | yes | facade variable for the signing secret. keystone-mcp receives the same value as `KEYSTONE_MCP_UPSTREAM_<NS>_IDENTITY_SECRET` | |
+| `identity.alg` | no | `HS256` or `ES256` | `HS256` |
+| `identity.secret_env` | with HS256 | required with HS256, forbidden with ES256. Facade variable for the signing secret. keystone-mcp receives the same value as `KEYSTONE_MCP_UPSTREAM_<NS>_IDENTITY_SECRET` | |
+| `identity.jwks_url_env` | with ES256 | required with ES256, forbidden with HS256: the facade receives keystone-mcp's JWKS URL on the upstream network | |
+| `identity.issuer_env` | with ES256 | required with ES256, forbidden with HS256: the facade receives keystone-mcp's issuer, `KEYSTONE_MCP_BASE_URL` without the trailing `/` | |
 | `identity.audience_env` | yes | facade variable for the expected `aud`, which is the registry entry name | |
 | `needs` | no | up to 4 entries, at most one per `kind`. See below | |
 | `requires` | no | up to 16 unique package names (same pattern as `name`). A package cannot require itself | |
@@ -86,8 +89,10 @@ These fields are rejected on a resource.
 | `recommended_policy` | no, and only when `mcp` is set | `^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,128}\.ya?ml$`. An example policy file inside the package. The installer prints it and does not merge it | |
 
 `requires` orders installation only; services do not call each other on a person's behalf. The
-facade verifies `X-Keystone-Identity` with `identity.secret_env` and checks `aud` against
-`identity.audience_env` (the registry entry name). Why: [ADR 0002](../adr/0002-handoff-through-agent-and-signed-link.md).
+facade verifies `X-Keystone-Identity` and checks `aud` against `identity.audience_env` (the registry
+entry name). With `HS256` (the default) it checks the HMAC using `identity.secret_env`. With
+`ES256` it checks the signature against keystone-mcp's JWKS (`identity.jwks_url_env`) and issuer
+(`identity.issuer_env`). Why: [ADR 0002](../adr/0002-handoff-through-agent-and-signed-link.md).
 
 `needs[]`:
 
@@ -164,7 +169,7 @@ The manifest does not restrict the service's own outbound calls. Package network
 
 A container runs as its image user unless `containers.<role>.user` is set, with Docker's default capabilities. keystonectl adds `no-new-privileges:true` to every container and never drops capabilities. Packages may rely on this; see [ADR 0007](../adr/0007-stdio-servers-as-boxes.md).
 
-Names of variables must be unique inside one container. The set is `env`, `secrets`, every `bind_env` value that reaches that container, and the variables the installer injects: `mcp.bearer_env`, `identity.secret_env`, and `identity.audience_env` on the facade; `public_base_url_env` on every long-running container. The same `env` name on a different container is fine.
+Names of variables must be unique inside one container. The set is `env`, `secrets`, every `bind_env` value that reaches that container, and the variables the installer injects: `mcp.bearer_env`, `identity.secret_env`, `identity.jwks_url_env`, `identity.issuer_env`, and `identity.audience_env` on the facade; `public_base_url_env` on every long-running container. The same `env` name on a different container is fine.
 
 A secret `name` shared by two containers is one value. The two declarations must be identical.
 
@@ -201,14 +206,16 @@ Generated secrets (`generate.bytes`) are created by the installer and are not wr
 
 `bind_env` values are variable names. The installer fills them from the chosen resource (a provider from the catalog, or an external endpoint). Postgres may be requested as one URL, as the six separate fields, or as both at once. The provider returns every form that was requested.
 
-keystone-mcp receives the bearer as `KEYSTONE_MCP_UPSTREAM_<NS>_BEARER` and the assertion secret as `KEYSTONE_MCP_UPSTREAM_<NS>_IDENTITY_SECRET`. `<NS>` is the namespace with `-` replaced by `_`. The facade receives the same two values under `mcp.bearer_env` and `identity.secret_env`. The registry entry name is placed in `identity.audience_env`. The public origin is placed in `public_base_url_env` on every long-running container.
+keystone-mcp receives the bearer as `KEYSTONE_MCP_UPSTREAM_<NS>_BEARER`. `<NS>` is the namespace with `-` replaced by `_`. For HS256 it also receives the assertion secret as `KEYSTONE_MCP_UPSTREAM_<NS>_IDENTITY_SECRET`, and the facade receives that secret under `identity.secret_env`. The registry entry name is placed in `identity.audience_env`. The public origin is placed in `public_base_url_env` on every long-running container.
+
+For ES256 the gateway receives only the bearer. The registry entry is `auth: {bearer_env, identity_alg: ES256}` and has no `identity_secret_env`. The facade receives the JWKS URL (`identity.jwks_url_env`), the issuer (`identity.issuer_env`, `KEYSTONE_MCP_BASE_URL` without the trailing `/`), and the registry entry name.
 
 Those values are split across files, all mode `600`:
 
 | File | Who receives it |
 |---|---|
 | `packages/<name>.env` | every container |
-| `packages/<name>.mcp.env` | only `mcp.container` (bearer, assertion secret, audience) |
+| `packages/<name>.mcp.env` | only `mcp.container` (bearer and audience; HS256 also the assertion secret; ES256 the JWKS URL and issuer) |
 | `packages/<name>.<kind>.env` | only the roles in `needs[].containers`, and only when that list is a subset of the package. Otherwise `bind_env` is in the shared file |
 
 The installer records the file list in the deployment lock. Secret values never appear on a command line, in a log line, or in `--json` output.

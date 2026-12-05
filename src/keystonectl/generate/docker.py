@@ -32,6 +32,24 @@ except URLError as exc:
 except Exception as exc:
     print(f"error:{type(exc).__name__}: {exc}")
 """.strip()
+JWKS_PROBE_CODE = """
+import json
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.request import urlopen
+url = sys.argv[1]
+try:
+    with urlopen(url, timeout=4) as response:
+        payload = json.loads(response.read().decode())
+    keys = payload.get("keys") if isinstance(payload, dict) else None
+    print(f"keys:{len(keys) if isinstance(keys, list) else 0}")
+except HTTPError as exc:
+    print(f"status:{exc.code}")
+except URLError as exc:
+    print(f"error:{type(exc.reason).__name__}: {exc.reason}")
+except Exception as exc:
+    print(f"error:{type(exc).__name__}: {exc}")
+""".strip()
 
 
 def facade_probe_url(manifest: Mapping[str, Any], port: int, healthz: str) -> str:

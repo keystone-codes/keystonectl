@@ -610,3 +610,99 @@ def test_check_sha_pin_has_no_default_catalog_behind(
     code, document = _json(capsys, ["--json", "--root", str(root), "check"])
     assert code == 0, document
     assert all(item["id"] != "default_catalog_behind" for item in document["warnings"])
+
+
+def test_registry_es256_matches_lock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "root"
+    service = _service()
+    service["env"]["keystone"] = ["KEYSTONE_MCP_UPSTREAM_FILES_BEARER"]
+    registry = {
+        "schema_version": 1,
+        "entries": [
+            {
+                "name": "file-mcp",
+                "namespace": "files",
+                "url": "http://file-mcp:8081/mcp",
+                "auth": {
+                    "bearer_env": "KEYSTONE_MCP_UPSTREAM_FILES_BEARER",
+                    "identity_alg": "ES256",
+                },
+            }
+        ],
+    }
+    _write(root, _lock(service), registry=registry)
+    code, document = _json(capsys, ["--json", "--root", str(root), "check"])
+    assert code == 0, document
+
+
+def test_registry_es256_with_secret_env_is_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    service = _service()
+    service["env"]["keystone"] = ["KEYSTONE_MCP_UPSTREAM_FILES_BEARER"]
+    registry = {
+        "schema_version": 1,
+        "entries": [
+            {
+                "name": "file-mcp",
+                "namespace": "files",
+                "url": "http://file-mcp:8081/mcp",
+                "auth": {
+                    "bearer_env": "KEYSTONE_MCP_UPSTREAM_FILES_BEARER",
+                    "identity_secret_env": "KEYSTONE_MCP_UPSTREAM_FILES_IDENTITY_SECRET",
+                },
+            }
+        ],
+    }
+    _write(root, _lock(service), registry=registry)
+    code, document = _json(capsys, ["--json", "--root", str(root), "check"])
+    assert code == 3
+    messages = [item["message"] for item in document["result"]["checks"]]
+    assert any("identity_alg does not match the lock" in item for item in messages)
+    assert any("identity_secret_env does not match the lock" in item for item in messages)
+
+    hs256 = _service()
+    registry["entries"][0]["auth"]["identity_alg"] = "ES256"
+    (root / "services.lock.yaml").write_text(
+        yaml.safe_dump(_lock(hs256), sort_keys=False), encoding="utf-8"
+    )
+    (root / "keystonectl" / "upstreams.yaml").write_text(
+        yaml.safe_dump(registry, sort_keys=False), encoding="utf-8"
+    )
+    code, document = _json(capsys, ["--json", "--root", str(root), "check"])
+    assert code == 3
+    assert any(
+        "identity_alg does not match the lock" in item["message"]
+        for item in document["result"]["checks"]
+    )
+
+
+def test_remote_without_identity_still_ok(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    service = {
+        "name": "remote-mcp",
+        "role": "service",
+        "managed": "remote",
+        "registry_name": "remote-mcp",
+        "namespace": "remote",
+        "url": "http://remote:8081/mcp",
+        "tools": ["ping"],
+        "env": {"keystone": [], "files": [], "generated": []},
+    }
+    registry = {
+        "schema_version": 1,
+        "entries": [
+            {
+                "name": "remote-mcp",
+                "namespace": "remote",
+                "url": "http://remote:8081/mcp",
+                "enabled": True,
+            }
+        ],
+    }
+    _write(root, _lock(service), registry=registry, snapshot={"active": ["remote_ping"]})
+    code, document = _json(capsys, ["--json", "--root", str(root), "check"])
+    assert code == 0, document

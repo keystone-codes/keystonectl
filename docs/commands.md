@@ -924,6 +924,9 @@ Same order as `bundle plan`, then `service apply` for each package. Already inst
 | domain_invalid | 3 | false | Use a lowercase DNS name with at least two labels, for example files.example.com. |
 | env_name_conflict | 3 | false | Remove the operator's copy of that name or rename it. |
 | fragment_modified | 3 | false | Move your changes into the override file, or eject the service. |
+| identity_issuer_unknown | 3 | false | Set KEYSTONE_MCP_BASE_URL in keystone-mcp's env file. |
+| identity_jwks_unreachable | 3 | true | Add the keystone-mcp service name to KEYSTONE_MCP_ALLOWED_HOSTS and restart keystone-mcp, then run the command again. |
+| identity_signing_key_missing | 3 | false | Set KEYSTONE_MCP_IDENTITY_SIGNING_KEY (EC P-256 PEM: openssl ecparam -name prime256v1 -genkey -noout / openssl pkcs8 -topk8 -nocrypt) in <env_file> and restart keystone-mcp. Without it keystone-mcp publishes no JWKS and the package refuses every call. |
 | incompatible_keystone_mcp | 3 | false | Choose a version whose range includes the running keystone-mcp, or upgrade it. |
 | init_failed | 3 | false | Read the container log, fix the package, and run the command again. |
 | internal_error | 3 | false | Report this with the command and the keystonectl version. |
@@ -1020,6 +1023,7 @@ Same order as `bundle plan`, then `service apply` for each package. Already inst
 | extra_hosts_manual | warning | false | Add the host line yourself in the override or in your own compose file. |
 | fragment_modified | warning | false | Move your changes into the override file, or eject the service. |
 | generated_secrets_kept | warning | false | Delete .keystonectl/secrets/<name>.generated.env only together with the volumes that still need those secrets. |
+| identity_jwks_unchecked | warning | false | Start keystone-mcp and run the command again to check the JWKS. |
 | inline_registry_ignored | warning | false | Upstreams are read from keystonectl/upstreams.yaml. |
 | installed_version_missing | warning | false | Upgrade or apply will need another version of that package. |
 | keystone_compose_missing | warning | false | Put keystone-mcp's docker-compose.yml and .env here (see keystone-mcp examples/production) and run keystonectl init again. |
