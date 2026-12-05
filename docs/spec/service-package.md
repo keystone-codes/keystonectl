@@ -98,15 +98,17 @@ entry name). With `HS256` (the default) it checks the HMAC using `identity.secre
 
 | Field | Required | Constraints | Default |
 |---|---|---|---|
-| `kind` | yes | `s3` or `postgres` | |
+| `kind` | yes | `s3`, `postgres`, or `secrets` | |
 | `version` | yes | `1` | |
-| `bind_env` | yes | names of variables, same rule as `env[].name`. `s3` requires exactly `endpoint`, `region`, `bucket`, `access_key`, `secret_key`, `path_style`. `postgres` accepts `{url}`, or all of `host`, `port`, `database`, `user`, `password`, `sslmode`, or both forms together. A partial set of the six names is an error | |
+| `bind_env` | yes | names of variables, same rule as `env[].name`. `s3` requires exactly `endpoint`, `region`, `bucket`, `access_key`, `secret_key`, `path_style`. `postgres` accepts `{url}`, or all of `host`, `port`, `database`, `user`, `password`, `sslmode`, or both forms together. A partial set of the six names is an error. `secrets` requires exactly `url` and `token` | |
+| `optional` | no | `true`: the package installs and runs without this resource when the operator gave no answer; see [resources/secrets-v1.md](resources/secrets-v1.md) | |
+| `namespace` | yes for `secrets` | secrets namespace for the consumer token, for example `stdio-box/atlassian` | |
 | `containers` | no | roles that receive the resource parameters and join the `keystone-resources` network | every container in the package, including `init` |
 | `extensions` | no | `postgres` only. Up to 16 unique `^[a-z][a-z0-9_]{0,62}$` | |
 
 When `containers` is set and does not name every container in the package, the installer writes the resource variables to `packages/<name>.<kind>.env` and gives that file only to the listed roles. If the key is omitted, or it names every container, the variables go in the shared package env file.
 
-What an `s3` provider must promise, and how `s3_probe` checks it, is [resources/s3-v1.md](resources/s3-v1.md). What a `postgres` provider must promise, and how `postgres_probe` checks it, is [resources/postgres-v1.md](resources/postgres-v1.md). Optional `needs[].extensions` names extensions the provider creates in the consumer database.
+What an `s3` provider must promise, and how `s3_probe` checks it, is [resources/s3-v1.md](resources/s3-v1.md). What a `postgres` provider must promise, and how `postgres_probe` checks it, is [resources/postgres-v1.md](resources/postgres-v1.md). What a `secrets` provider must promise is [resources/secrets-v1.md](resources/secrets-v1.md). Optional `needs[].extensions` names extensions the provider creates in the consumer database.
 
 ### `kind: resource` only
 
@@ -114,14 +116,14 @@ These fields are rejected on a service.
 
 | Field | Required | Constraints | Default |
 |---|---|---|---|
-| `provides.kind` | yes | `s3` or `postgres` | |
+| `provides.kind` | yes | `s3`, `postgres`, or `secrets` | |
 | `provides.version` | yes | `1` | |
 | `provides.container` | yes | role that serves the interface. Consumers receive its address | |
-| `provision.per_consumer` | yes | `bucket_and_user` for `s3`, `database_and_user` for `postgres` | |
+| `provision.per_consumer` | yes | `bucket_and_user` for `s3`, `database_and_user` for `postgres`, `token` for `secrets` | |
 | `provision.image` | yes | one-shot image that grants access, pinned by digest (same pattern as `image`) | |
 | `provision.script` | yes | path inside the package: `^(?!/)(?!.*\.\.)[A-Za-z0-9._/-]{1,128}$` | |
-| `provision.admin_env.user` | yes | a name declared in `env` or `secrets` of `provides.container` | |
-| `provision.admin_env.password` | yes | a name declared in `secrets` of `provides.container` | |
+| `provision.admin_env.user` | yes for `s3` and `postgres`; forbidden for `secrets` | a name declared in `env` or `secrets` of `provides.container` | |
+| `provision.admin_env.password` | yes for `s3` and `postgres`; forbidden for `secrets` | a name declared in `secrets` of `provides.container` | |
 
 ### Container (`containers.<role>`)
 
@@ -234,7 +236,7 @@ A new optional field keeps `schema_version: 1`. A new required field, or a chang
 
 A stdio-only server is packaged as an HTTP box on the stdio-box image; see [packaging-a-service.md](../packaging-a-service.md#wrapping-a-stdio-server). `transport: stdio` stays rejected: the manifest only allows `http`.
 
-There is no Redis resource interface in this version. `needs[].kind` is `s3` or `postgres`.
+There is no Redis resource interface in this version. `needs[].kind` is `s3`, `postgres`, or `secrets`.
 
 ## How to check your manifest
 
