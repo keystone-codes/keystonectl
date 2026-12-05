@@ -224,27 +224,22 @@ def probe_secrets(
                 missing=[],
                 checked_via=connect_url,
             )
+        if response.status_code == 200:
+            if isinstance(payload, dict):
+                return _report_from_health_payload(params, payload, connect_url=connect_url)
+            return SecretsProbeReport(
+                ok=False,
+                exit_code=3,
+                url=params.url,
+                checks={},
+                warnings=[],
+                error=ProbeError(
+                    "unreachable", "The secrets service returned an invalid response.", True
+                ),
+                missing=[],
+                checked_via=connect_url,
+            )
         if _is_protocol_health_body(payload):
             return _report_from_health_payload(params, payload, connect_url=connect_url)
-        if response.status_code == 503:
-            return _unreachable_report(params, connect_url=connect_url)
-    if response.status_code >= 500 or response.status_code != 200:
         return _unreachable_report(params, connect_url=connect_url)
-    try:
-        payload = response.json()
-    except ValueError:
-        return SecretsProbeReport(
-            ok=False,
-            exit_code=3,
-            url=params.url,
-            checks={},
-            warnings=[],
-            error=ProbeError(
-                "unreachable", "The secrets service returned an invalid response.", True
-            ),
-            missing=[],
-            checked_via=connect_url,
-        )
-    if not isinstance(payload, dict) or not _is_protocol_health_body(payload):
-        return _unreachable_report(params, connect_url=connect_url)
-    return _report_from_health_payload(params, payload, connect_url=connect_url)
+    return _unreachable_report(params, connect_url=connect_url)

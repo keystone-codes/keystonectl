@@ -138,6 +138,16 @@ def test_503_without_protocol_unreachable() -> None:
     assert report.error.code == "unreachable"
 
 
+def test_200_without_protocol_unhealthy() -> None:
+    report = probe_secrets(
+        SecretsParams(url=BASE_URL, token=GOOD_TOKEN),
+        transport=_transport(200, {"detail": "not-health"}),
+    )
+    assert report.exit_code == 1
+    assert report.error is not None
+    assert report.error.code == "unhealthy"
+
+
 def test_token_never_in_report_or_logs(caplog) -> None:
     caplog.set_level(logging.DEBUG)
     report = probe_secrets(
