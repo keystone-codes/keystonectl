@@ -79,6 +79,61 @@ def _invalid_url(url: str) -> bool:
     return not parsed.scheme or not parsed.netloc
 
 
+def _is_protocol_health_body(payload: object) -> bool:
+    return isinstance(payload, dict) and ("status" in payload or "key" in payload)
+
+
+def _report_from_health_payload(
+    params: SecretsParams,
+    payload: dict[str, Any],
+    *,
+    connect_url: str | None,
+) -> SecretsProbeReport:
+    status = payload.get("status")
+    key = payload.get("key")
+    if status != "ok" or key != "ok":
+        detail = f"status={status!r}, key={key!r}"
+        return SecretsProbeReport(
+            ok=False,
+            exit_code=1,
+            url=params.url,
+            checks={},
+            warnings=[],
+            error=ProbeError("unhealthy", f"The secrets service is not healthy ({detail}).", True),
+            missing=[],
+            checked_via=connect_url,
+        )
+    backend = payload.get("backend")
+    schema_version = payload.get("schema_version")
+    library_version = payload.get("library_version")
+    return SecretsProbeReport(
+        ok=True,
+        exit_code=0,
+        url=params.url,
+        checks={"health": "ok"},
+        warnings=[],
+        error=None,
+        missing=[],
+        backend=str(backend) if backend is not None else None,
+        schema_version=int(schema_version) if isinstance(schema_version, int) else None,
+        library_version=str(library_version) if isinstance(library_version, str) else None,
+        checked_via=connect_url,
+    )
+
+
+def _unreachable_report(params: SecretsParams, *, connect_url: str | None) -> SecretsProbeReport:
+    return SecretsProbeReport(
+        ok=False,
+        exit_code=3,
+        url=params.url,
+        checks={},
+        warnings=[],
+        error=ProbeError("unreachable", "The secrets service could not be reached.", True),
+        missing=[],
+        checked_via=connect_url,
+    )
+
+
 def _param_problem(raw: Mapping[str, str]) -> tuple[list[str], str | None]:
     missing: list[str] = []
     for name in PARAM_NAMES:
@@ -151,28 +206,30 @@ def probe_secrets(
             missing=[],
             checked_via=connect_url,
         )
-    if response.status_code >= 500 and response.status_code != 503:
-        return SecretsProbeReport(
-            ok=False,
-            exit_code=3,
-            url=params.url,
-            checks={},
-            warnings=[],
-            error=ProbeError("unreachable", "The secrets service could not be reached.", True),
-            missing=[],
-            checked_via=connect_url,
-        )
-    if response.status_code != 200:
-        return SecretsProbeReport(
-            ok=False,
-            exit_code=3,
-            url=params.url,
-            checks={},
-            warnings=[],
-            error=ProbeError("unreachable", "The secrets service could not be reached.", True),
-            missing=[],
-            checked_via=connect_url,
-        )
+    if response.status_code in {200, 503}:
+        try:
+            payload = response.json()
+        except ValueError:
+            if response.status_code == 503:
+                return _unreachable_report(params, connect_url=connect_url)
+            return SecretsProbeReport(
+                ok=False,
+                exit_code=3,
+                url=params.url,
+                checks={},
+                warnings=[],
+                error=ProbeError(
+                    "unreachable", "The secrets service returned an invalid response.", True
+                ),
+                missing=[],
+                checked_via=connect_url,
+            )
+        if _is_protocol_health_body(payload):
+            return _report_from_health_payload(params, payload, connect_url=connect_url)
+        if response.status_code == 503:
+            return _unreachable_report(params, connect_url=connect_url)
+    if response.status_code >= 500 or response.status_code != 200:
+        return _unreachable_report(params, connect_url=connect_url)
     try:
         payload = response.json()
     except ValueError:
@@ -188,46 +245,6 @@ def probe_secrets(
             missing=[],
             checked_via=connect_url,
         )
-    if not isinstance(payload, dict):
-        return SecretsProbeReport(
-            ok=False,
-            exit_code=3,
-            url=params.url,
-            checks={},
-            warnings=[],
-            error=ProbeError(
-                "unreachable", "The secrets service returned an invalid response.", True
-            ),
-            missing=[],
-            checked_via=connect_url,
-        )
-    status = payload.get("status")
-    key = payload.get("key")
-    if status != "ok" or key != "ok":
-        detail = f"status={status!r}, key={key!r}"
-        return SecretsProbeReport(
-            ok=False,
-            exit_code=1,
-            url=params.url,
-            checks={},
-            warnings=[],
-            error=ProbeError("unhealthy", f"The secrets service is not healthy ({detail}).", True),
-            missing=[],
-            checked_via=connect_url,
-        )
-    backend = payload.get("backend")
-    schema_version = payload.get("schema_version")
-    library_version = payload.get("library_version")
-    return SecretsProbeReport(
-        ok=True,
-        exit_code=0,
-        url=params.url,
-        checks={"health": "ok"},
-        warnings=[],
-        error=None,
-        missing=[],
-        backend=str(backend) if backend is not None else None,
-        schema_version=int(schema_version) if isinstance(schema_version, int) else None,
-        library_version=str(library_version) if isinstance(library_version, str) else None,
-        checked_via=connect_url,
-    )
+    if not isinstance(payload, dict) or not _is_protocol_health_body(payload):
+        return _unreachable_report(params, connect_url=connect_url)
+    return _report_from_health_payload(params, payload, connect_url=connect_url)

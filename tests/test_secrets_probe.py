@@ -102,6 +102,42 @@ def test_host_header_kept_on_connect_url() -> None:
     assert seen["url"].endswith("/v1/health")
 
 
+def test_503_with_protocol_unhealthy() -> None:
+    report = probe_secrets(
+        SecretsParams(url=BASE_URL, token=GOOD_TOKEN),
+        transport=_transport(503, {"status": "ok", "key": "bad"}),
+    )
+    assert report.exit_code == 1
+    assert report.error is not None
+    assert report.error.code == "unhealthy"
+
+
+def test_503_with_protocol_ok() -> None:
+    body = {
+        "status": "ok",
+        "key": "ok",
+        "backend": "local-sqlite",
+        "schema_version": 1,
+        "library_version": "0.1.0",
+    }
+    report = probe_secrets(
+        SecretsParams(url=BASE_URL, token=GOOD_TOKEN),
+        transport=_transport(503, body),
+    )
+    assert report.exit_code == 0
+    assert report.backend == "local-sqlite"
+
+
+def test_503_without_protocol_unreachable() -> None:
+    report = probe_secrets(
+        SecretsParams(url=BASE_URL, token=GOOD_TOKEN),
+        transport=_transport(503, {"detail": "overloaded"}),
+    )
+    assert report.exit_code == 3
+    assert report.error is not None
+    assert report.error.code == "unreachable"
+
+
 def test_token_never_in_report_or_logs(caplog) -> None:
     caplog.set_level(logging.DEBUG)
     report = probe_secrets(

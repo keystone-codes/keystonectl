@@ -62,7 +62,7 @@ The consumer receives `packages/<package>.env` (mode 600) with the names from `b
 
 A catalog provider's admin credentials stay in `packages/<provider>.env`.
 
-`services.lock.yaml` records the resource address (endpoint, region, and path style, or host, port, and sslmode) and the consumer's bucket or database name. It does not record access keys, passwords, or URLs.
+`services.lock.yaml` records the resource address (endpoint, region, and path style; host, port, and sslmode; or for `secrets` the service `url` and the consumer's `namespace`). It does not record access keys, passwords, connection URLs, or secrets tokens. For `secrets`, the `sst_` token is written as the **value** of the variable named in `bind_env.token` in `packages/<package>.env` (mode 600).
 
 Removing a service drops it from `resources[].consumers`. The bucket, database, and user are kept. When the last consumer goes, `provider_unused` says so; removing the provider warns `provider_data_kept`. Removing a provider that still has consumers is refused (`resource_in_use`).
 
@@ -115,7 +115,7 @@ Secrets arguments: `--name <registry entry> --namespace <needs[].namespace>`. Pr
 
 The installer does not pass `--region`, `--sslmode`, or `--ready-timeout`.
 
-`<tmp>` is mode 700 for `s3` and `postgres`, mode 733 for `secrets`, and is removed when the script returns. `<package>.secret` is mode 600. If the consumer already has a secret (the `secret_key` or `password` binding, or the password inside a `url` binding), that value is reused. Otherwise the file contains `token_hex(32)`. The secret file is the desired secret. A repeat with the same value changes nothing; a different value replaces the consumer's key or password. `service apply` keeps passing the saved value.
+`<tmp>` is mode 700 for `s3` and `postgres`, mode 733 for `secrets`, and is removed when the script returns. For `s3` and `postgres`, `<package>.secret` is mode 600. If the consumer already has a secret (the `secret_key` or `password` binding, or the password inside a `url` binding), that value is reused. Otherwise keystonectl prewrites the file with `token_hex(32)`. The secret file is the desired secret. A repeat with the same value changes nothing; a different value replaces the consumer's key or password. `service apply` keeps passing the saved value. For `secrets`, keystonectl does **not** pre-create `<package>.secret`; the provision script writes the `sst_` token (typically mode 600 as another user). keystonectl reads it back as root in a short `docker run`, removes the file, and does not reuse a previous token from `existing_consumer_secret`.
 
 Stdout is one JSON object, on its last non-empty line.
 

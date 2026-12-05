@@ -107,6 +107,56 @@ def _read_secret(path: Path, fallback: str) -> str:
     return text
 
 
+def _read_secrets_token_file(
+    runner: CommandRunner,
+    *,
+    out_dir: Path,
+    consumer: str,
+    image: str,
+) -> tuple[str | None, str]:
+    """Read a token written by the provision container (often uid 10001, mode 600)."""
+    rel = f"{consumer}.secret"
+    path = out_dir / rel
+    if not path.is_file():
+        return None, "The provision script did not write a sst_ token."
+    cat_args = [
+        "docker",
+        "run",
+        "--rm",
+        "--user",
+        "0",
+        "-v",
+        f"{out_dir}:/out",
+        "--entrypoint",
+        "cat",
+        image,
+        f"/out/{rel}",
+    ]
+    result = runner.run(cat_args)
+    if result.returncode != 0:
+        return None, "The provision script did not write a sst_ token."
+    written = result.stdout.removesuffix("\n").strip()
+    if not written.startswith("sst_"):
+        return None, "The provision script did not write a sst_ token."
+    runner.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--user",
+            "0",
+            "-v",
+            f"{out_dir}:/out",
+            "--entrypoint",
+            "rm",
+            image,
+            "-f",
+            f"/out/{rel}",
+        ]
+    )
+    return written, ""
+
+
 def _write_secret(directory: Path, consumer: str, secret: str) -> None:
     path = directory / f"{consumer}.secret"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -292,15 +342,15 @@ def run_provision(
         payload, problem = _parse_stdout(kind, result.stdout)
         if payload is None:
             return _fail(problem)
-        secret_path = out_dir / f"{consumer}.secret"
         if kind == "secrets":
-            if not secret_path.is_file():
-                return _fail("The provision script did not write a sst_ token.")
-            written = secret_path.read_text(encoding="utf-8").removesuffix("\n").strip()
-            if not written.startswith("sst_"):
-                return _fail("The provision script did not write a sst_ token.")
+            written, problem = _read_secrets_token_file(
+                runner, out_dir=out_dir, consumer=consumer, image=image
+            )
+            if written is None:
+                return _fail(problem)
             secrets.register(written)
         else:
+            secret_path = out_dir / f"{consumer}.secret"
             written = _read_secret(secret_path, chosen)
             secrets.register(written)
         values = {key: str(value) for key, value in payload.items() if key not in _STDOUT_DROPPED}

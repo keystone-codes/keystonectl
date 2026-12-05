@@ -28,6 +28,8 @@ SECRET_KEY = "wJalrXUtnFEMI7SECRETKEY32charsxx"
 PG_PASSWORD = "pg-password-value-0123456789abcdef"
 BASE_ENV = {"KEYSTONE_SETUP_KEYSTONE_MCP_VERSION": "0.5.0"}
 _CLOCK = datetime(2026, 10, 13, 12, 0, tzinfo=UTC)
+# Host may not read provision tokens (mode 0200); fake docker cat reads as root.
+_SECRETS_ROOT_READ: dict[tuple[str, str], str] = {}
 
 
 def _load(name: str) -> dict[str, Any]:
@@ -246,6 +248,27 @@ class Lab:
             if tuple(args[:2]) == ("docker", "run"):
                 if lab.provision_code != 0:
                     return CommandResult(tuple(args), lab.provision_code, "", lab.provision_stderr)
+                if "--entrypoint" in args:
+                    entry = args[args.index("--entrypoint") + 1]
+                    if entry == "cat":
+                        out_host = next(
+                            item[: -len(":/out")] for item in args if item.endswith(":/out")
+                        )
+                        name = Path(args[-1]).name
+                        token_path = Path(out_host) / name
+                        key = (out_host, name.removesuffix(".secret"))
+                        text = _SECRETS_ROOT_READ.get(key, "")
+                        if not text and token_path.is_file():
+                            text = token_path.read_text(encoding="utf-8")
+                        return CommandResult(tuple(args), 0 if text else 1, text, "")
+                    if entry == "rm":
+                        out_host = next(
+                            item[: -len(":/out")] for item in args if item.endswith(":/out")
+                        )
+                        name = Path(args[-1]).name
+                        Path(out_host, name).unlink(missing_ok=True)
+                        _SECRETS_ROOT_READ.pop((out_host, name.removesuffix(".secret")), None)
+                        return CommandResult(tuple(args), 0, "", "")
                 return CommandResult(tuple(args), 0, _provision_json(list(args)) + "\n", "")
             # Everything else (compose up/config/version, image inspect, container
             # health) goes through the same fake Docker the plain-service deploy
@@ -375,7 +398,8 @@ def _provision_json(args: list[str]) -> str:
         secret_path.parent.mkdir(parents=True, exist_ok=True)
         token = "sst_test_" + ("x" * 24)
         secret_path.write_text(token + "\n", encoding="utf-8")
-        secret_path.chmod(0o600)
+        secret_path.chmod(0o200)
+        _SECRETS_ROOT_READ[(out_host, consumer)] = token + "\n"
         return json.dumps(
             {
                 "interface": "secrets/v1",
