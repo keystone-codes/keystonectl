@@ -42,6 +42,22 @@ def s3_consumer(name: str = "file-mcp", *, namespace: str = "files") -> dict[str
     return document
 
 
+def secrets_consumer(name: str = "box", *, optional: bool = False) -> dict[str, Any]:
+    document = _load("file-mcp.keystone-service.yaml")
+    document["name"] = name
+    document["summary"] = f"{name} may use the shared secrets service."
+    need: dict[str, Any] = {
+        "kind": "secrets",
+        "version": 1,
+        "namespace": f"stdio-box/{name}",
+        "bind_env": {"url": "SECRETS_URL", "token": "SECRETS_TOKEN"},
+    }
+    if optional:
+        need["optional"] = True
+    document["needs"] = [need]
+    return document
+
+
 def pg_consumer(
     name: str = "notes-mcp",
     *,
@@ -79,6 +95,13 @@ def s3_provider(name: str = "minio") -> dict[str, Any]:
     document = _load("minio.keystone-service.yaml")
     document["name"] = name
     document["summary"] = f"{name} provides s3/v1."
+    return document
+
+
+def secrets_provider(name: str = "secrets-service") -> dict[str, Any]:
+    document = _load("secrets-service.keystone-service.yaml")
+    document["name"] = name
+    document["summary"] = f"{name} provides secrets/v1."
     return document
 
 
@@ -346,6 +369,20 @@ def _provision_json(args: list[str]) -> str:
         return args[args.index(flag) + 1]
 
     consumer = option("--consumer")
+    if "--namespace" in args:
+        out_host = next(item[: -len(":/out")] for item in args if item.endswith(":/out"))
+        secret_path = Path(out_host) / f"{consumer}.secret"
+        secret_path.parent.mkdir(parents=True, exist_ok=True)
+        token = "sst_test_" + ("x" * 24)
+        secret_path.write_text(token + "\n", encoding="utf-8")
+        secret_path.chmod(0o600)
+        return json.dumps(
+            {
+                "interface": "secrets/v1",
+                "url": "http://ignored:9999/api/secrets",
+                "token_file": option("--secret-file"),
+            }
+        )
     if "--endpoint" in args:
         payload: dict[str, Any] = {
             "interface": "s3/v1",
@@ -390,6 +427,29 @@ def s3_report(
         warnings=[],
         error=error,
         missing=missing or [],
+    )
+
+
+def secrets_report(
+    *,
+    exit_code: int = 0,
+    code: str | None = None,
+    message: str = "probe failed",
+    missing: list[str] | None = None,
+):
+    from keystonectl.resources.secrets_probe import ProbeError, SecretsProbeReport
+
+    error = None if code is None else ProbeError(code, message, retryable=exit_code == 3)
+    return SecretsProbeReport(
+        ok=exit_code == 0,
+        exit_code=exit_code,
+        url="http://secrets.example/api/secrets",
+        checks={"health": "ok"} if exit_code == 0 else {},
+        warnings=[],
+        error=error,
+        missing=missing or [],
+        backend="local-sqlite" if exit_code == 0 else None,
+        schema_version=1 if exit_code == 0 else None,
     )
 
 
@@ -457,8 +517,12 @@ def install_scripted_probe(monkeypatch, kind: str, reports: list[Any]) -> list[d
             report.checked_via = endpoint
         return report
 
-    name = "probe_s3" if kind == "s3" else "probe_postgres"
-    monkeypatch.setattr(f"keystonectl.resources.binding.{name}", fake)
+    probe_names = {
+        "s3": "probe_s3",
+        "postgres": "probe_postgres",
+        "secrets": "probe_secrets",
+    }
+    monkeypatch.setattr(f"keystonectl.resources.binding.{probe_names[kind]}", fake)
     return calls
 
 

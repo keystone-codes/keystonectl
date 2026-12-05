@@ -511,3 +511,74 @@ def test_provision_creates_keystonectl_gitignore(tmp_path: Path) -> None:
     gitignore = tmp_path / ".keystonectl" / ".gitignore"
     assert gitignore.is_file()
     assert gitignore.read_text(encoding="utf-8") == "*\n"
+
+
+SECRETS_IMAGE = "keystone-secrets@sha256:" + ("ef" * 32)
+SST = "sst_test_" + "c" * 20
+
+
+def test_provision_invocation_contract_secrets(tmp_path: Path) -> None:
+    payload = {
+        "interface": "secrets/v1",
+        "url": "http://ignored:1/api/secrets",
+        "token_file": "/out/box.secret",
+    }
+
+    def docker(args, **_kwargs):
+        if tuple(args[:3]) == ("docker", "network", "inspect"):
+            return CommandResult(tuple(args), 0, "{}", "")
+        if tuple(args[:2]) == ("docker", "run"):
+            out = next(item[: -len(":/out")] for item in args if item.endswith(":/out"))
+            secret = Path(out) / "box.secret"
+            secret.write_text(SST + "\n", encoding="utf-8")
+            return CommandResult(tuple(args), 0, json.dumps(payload) + "\n", "")
+        return CommandResult(tuple(args), 0, "", "")
+
+    runner = FakeCommandRunner(
+        [
+            (["docker", "network", "inspect"], docker),
+            (["docker", "run"], docker),
+        ]
+    )
+    result, _package_dir, secrets = _run(
+        tmp_path,
+        runner,
+        kind="secrets",
+        image=SECRETS_IMAGE,
+        consumer="box",
+        admin={},
+        registry_name="box",
+        namespace="stdio-box/box",
+        provider_volumes=[("ks-pkg-secrets-service-data", "/data")],
+    )
+    assert result.ok
+    args = _run_args(runner)
+    assert "ks-pkg-secrets-service-data:/data" in args
+    assert args[args.index("--name") + 1] == "box"
+    assert args[args.index("--namespace") + 1] == "stdio-box/box"
+    assert "MINIO_ROOT_USER" not in args
+    assert args.count("-e") == 0
+    assert result.values["token"] == SST
+    assert SST in secrets.values
+
+
+def test_provision_secrets_does_not_prewrite_secret(tmp_path: Path) -> None:
+    payload = {
+        "interface": "secrets/v1",
+        "url": "http://ignored:1/api/secrets",
+        "token_file": "/out/box.secret",
+    }
+    runner = _runner(stdout=json.dumps(payload) + "\n")
+    _run(
+        tmp_path,
+        runner,
+        kind="secrets",
+        image=SECRETS_IMAGE,
+        consumer="box",
+        admin={},
+        registry_name="box",
+        namespace="stdio-box/box",
+    )
+    run_call = next(call for call in runner.calls if call.args[:2] == ("docker", "run"))
+    out = next(item[: -len(":/out")] for item in run_call.args if item.endswith(":/out"))
+    assert not (Path(out) / "box.secret").exists()

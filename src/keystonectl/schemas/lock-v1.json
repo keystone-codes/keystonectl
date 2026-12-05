@@ -168,7 +168,7 @@
         "resources": {
           "type": "array",
           "uniqueItems": true,
-          "items": {"enum": ["s3", "postgres"]}
+          "items": {"enum": ["s3", "postgres", "secrets"]}
         },
         "public": {"$ref": "#/$defs/public"},
         "retired_tools": {
@@ -297,7 +297,7 @@
         "consumers"
       ],
       "properties": {
-        "kind": {"enum": ["s3", "postgres"]},
+        "kind": {"enum": ["s3", "postgres", "secrets"]},
         "interface_version": {"const": 1},
         "origin": {"enum": ["catalog", "external"]},
         "provider": {"type": ["string", "null"]},
@@ -372,6 +372,37 @@
                       "type": "array",
                       "items": {"type": "string"}
                     },
+                    "provisioned_at": {"$ref": "#/$defs/timestamp"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {"kind": {"const": "secrets"}},
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["url"],
+                "properties": {
+                  "url": {"type": "string", "minLength": 1}
+                }
+              },
+              "consumers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["service", "namespace", "provisioned_at"],
+                  "properties": {
+                    "service": {"type": "string", "minLength": 1},
+                    "namespace": {"type": "string", "minLength": 1},
                     "provisioned_at": {"$ref": "#/$defs/timestamp"}
                   }
                 }

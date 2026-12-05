@@ -442,6 +442,34 @@ ERRORS: dict[str, ErrorSpec] = dict(
             "Check the host, the port, and the network, then run the command again.",
         ),
         _e(
+            "secrets_unreachable",
+            3,
+            True,
+            "The secrets service could not be reached.",
+            "Check the URL and the network, then run the command again.",
+        ),
+        _e(
+            "secrets_access_denied",
+            3,
+            False,
+            "The secrets service refused the token.",
+            "Check that the token file holds a valid sst_ token that is not revoked.",
+        ),
+        _e(
+            "secrets_service_unhealthy",
+            3,
+            True,
+            "The secrets service is not ready or its key does not match its database.",
+            "Check the secrets service logs, then run the command again.",
+        ),
+        _e(
+            "secrets_url_invalid",
+            1,
+            False,
+            "The secrets service URL is not valid.",
+            "Give the service root without /v1, for example http://keystone-backend:8000/api/secrets.",
+        ),
+        _e(
             "provision_failed",
             3,
             False,
@@ -881,6 +909,21 @@ WARNINGS: dict[str, WarningSpec] = dict(
             "s3_plain_http",
             "The S3 endpoint uses plain HTTP.",
             "Prefer https:// for storage that is not on your own Docker network.",
+        ),
+        _w(
+            "secrets_plain_http",
+            "The secrets service URL uses http:// to a host outside the Docker network.",
+            "Use https, or reach the service by its container name on keystone-resources.",
+        ),
+        _w(
+            "optional_resource_skipped",
+            "An optional resource was skipped because no answer was given.",
+            "Set KEYSTONE_SETUP_RESOURCE_<KIND> (external or catalog) and run service apply.",
+        ),
+        _w(
+            "optional_resource_now_bound",
+            "The package now uses a shared resource it did not have before.",
+            "Accounts stored locally are not moved; enter them again.",
         ),
         _w(
             "postgres_plain_connection",

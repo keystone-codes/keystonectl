@@ -514,13 +514,20 @@
       "required": ["kind", "version", "bind_env"],
       "properties": {
         "kind": {
-          "enum": ["s3", "postgres"]
+          "enum": ["s3", "postgres", "secrets"]
         },
         "version": {
           "const": 1
         },
         "bind_env": {
           "type": "object"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9._-]{0,63})?$"
         },
         "containers": {
           "type": "array",
@@ -553,7 +560,8 @@
             "properties": {
               "bind_env": {
                 "$ref": "#/$defs/s3BindEnv"
-              }
+              },
+              "namespace": false
             }
           }
         },
@@ -570,11 +578,59 @@
             "properties": {
               "bind_env": {
                 "$ref": "#/$defs/postgresBindEnv"
+              },
+              "namespace": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "secrets"
               }
+            },
+            "required": ["kind"]
+          },
+          "then": {
+            "required": ["namespace"],
+            "properties": {
+              "bind_env": {
+                "$ref": "#/$defs/secretsBindEnv"
+              },
+              "extensions": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": ["s3", "postgres"]
+              }
+            },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "namespace": false
             }
           }
         }
       ]
+    },
+    "secretsBindEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "token"],
+      "properties": {
+        "url": {
+          "$ref": "#/$defs/envName"
+        },
+        "token": {
+          "$ref": "#/$defs/envName"
+        }
+      }
     },
     "s3BindEnv": {
       "type": "object",
@@ -656,7 +712,7 @@
       "required": ["kind", "version", "container"],
       "properties": {
         "kind": {
-          "enum": ["s3", "postgres"]
+          "enum": ["s3", "postgres", "secrets"]
         },
         "version": {
           "const": 1
@@ -669,10 +725,10 @@
     "provision": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["per_consumer", "image", "script", "admin_env"],
+      "required": ["per_consumer", "image", "script"],
       "properties": {
         "per_consumer": {
-          "enum": ["bucket_and_user", "database_and_user"]
+          "enum": ["bucket_and_user", "database_and_user", "token"]
         },
         "image": {
           "$ref": "#/$defs/image"
@@ -694,7 +750,37 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "per_consumer": {
+                "enum": ["bucket_and_user", "database_and_user"]
+              }
+            },
+            "required": ["per_consumer"]
+          },
+          "then": {
+            "required": ["admin_env"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "per_consumer": {
+                "const": "token"
+              }
+            },
+            "required": ["per_consumer"]
+          },
+          "then": {
+            "properties": {
+              "admin_env": false
+            }
+          }
+        }
+      ]
     }
   }
 }

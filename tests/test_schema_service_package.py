@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from collections import deque
 from copy import deepcopy
 from pathlib import Path
 
@@ -761,6 +762,7 @@ def test_spec_examples_validate() -> None:
         "file-mcp.keystone-service.yaml",
         "minio.keystone-service.yaml",
         "postgres.keystone-service.yaml",
+        "secrets-service.keystone-service.yaml",
     ]
     for path in examples:
         assert isinstance(load_manifest(path), dict)
@@ -868,3 +870,77 @@ def test_es256_names_are_installer_names() -> None:
     document["identity"]["jwks_url_env"] = "FILE_MCP_MAX_BYTES"
     errors = manifest_errors(document)
     assert any("duplicate variable FILE_MCP_MAX_BYTES" in item for item in errors)
+
+
+_SECRETS_BIND = {"url": "SECRETS_URL", "token": "SECRETS_TOKEN"}
+
+
+def test_secrets_need_requires_url_token_and_namespace() -> None:
+    document = _service()
+    document["needs"] = [
+        {
+            "kind": "secrets",
+            "version": 1,
+            "namespace": "stdio-box/demo",
+            "bind_env": dict(_SECRETS_BIND),
+        }
+    ]
+    assert manifest_errors(document) == []
+
+
+def test_secrets_need_rejects_extensions() -> None:
+    document = _service()
+    document["needs"] = [
+        {
+            "kind": "secrets",
+            "version": 1,
+            "namespace": "stdio-box/demo",
+            "bind_env": dict(_SECRETS_BIND),
+            "extensions": ["pgcrypto"],
+        }
+    ]
+    errors = manifest_errors(document)
+    assert any("extensions" in item for item in errors)
+
+
+def test_namespace_only_for_secrets() -> None:
+    document = _service()
+    document["needs"] = [
+        {
+            "kind": "s3",
+            "version": 1,
+            "namespace": "stdio-box/demo",
+            "bind_env": dict(_S3_BIND),
+        }
+    ]
+    validator = Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
+    schema_errors = list(validator.iter_errors(document))
+    assert any(error.absolute_path == deque(["needs", 0]) for error in schema_errors)
+
+
+def test_optional_is_boolean_on_any_kind() -> None:
+    document = _service()
+    document["needs"] = [{"kind": "s3", "version": 1, "optional": True, "bind_env": dict(_S3_BIND)}]
+    assert manifest_errors(document) == []
+
+
+def test_token_provision_forbids_admin_env() -> None:
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "docs/spec/examples/secrets-service.keystone-service.yaml").read_text()
+    loaded = yaml.safe_load(text)
+    loaded["provision"]["admin_env"] = {"user": "U", "password": "P"}
+    errors = manifest_errors(loaded)
+    assert errors
+
+
+def test_bucket_provision_still_requires_admin_env() -> None:
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "docs/spec/examples/minio.keystone-service.yaml").read_text()
+    loaded = yaml.safe_load(text)
+    del loaded["provision"]["admin_env"]
+    errors = manifest_errors(loaded)
+    assert errors
+
+
+def test_old_manifests_unchanged() -> None:
+    test_identity_default_is_hs256_and_old_manifests_pass()

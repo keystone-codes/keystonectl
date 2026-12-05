@@ -1,10 +1,9 @@
-"""Resource interfaces (s3/v1, postgres/v1) and package data."""
+"""Resource interfaces (s3/v1, postgres/v1, secrets/v1) and package data."""
 
 from importlib.resources import files
 
-from keystonectl.resources.interfaces import POSTGRES_V1, S3_V1
+from keystonectl.resources.interfaces import INTERFACES as INTERFACES
 
-INTERFACES = {"s3": S3_V1, "postgres": POSTGRES_V1}
 RESOURCE_NETWORK = "keystone-resources"
 UPSTREAMS_NETWORK = "keystone-mcp-upstreams"
 

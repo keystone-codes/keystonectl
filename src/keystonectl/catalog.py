@@ -206,8 +206,8 @@ def _catalog_semantic(document: dict[str, Any]) -> list[str]:
             if not isinstance(provides, dict):
                 errors.append(f"{base}.provides: required for a resource")
             else:
-                if provides.get("kind") not in {"s3", "postgres"}:
-                    errors.append(f"{base}.provides.kind: must be s3 or postgres")
+                if provides.get("kind") not in {"s3", "postgres", "secrets"}:
+                    errors.append(f"{base}.provides.kind: must be s3, postgres or secrets")
                 if provides.get("version") != 1:
                     errors.append(f"{base}.provides.version: must be 1")
         elif provides is not None:

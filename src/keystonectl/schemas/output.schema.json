@@ -384,6 +384,9 @@
             },
             "postgres": {
               "$ref": "#/$defs/probe_postgres"
+            },
+            "secrets": {
+              "$ref": "#/$defs/probe_secrets"
             }
           }
         },
@@ -548,7 +551,8 @@
         "kind": {
           "enum": [
             "s3",
-            "postgres"
+            "postgres",
+            "secrets"
           ]
         },
         "origin": {
@@ -562,6 +566,10 @@
             "string",
             "null"
           ]
+        },
+        "namespace": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -729,6 +737,70 @@
           "type": "string"
         },
         "server_version": {
+          "type": "string"
+        }
+      }
+    },
+    "probe_secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "exit_code",
+        "url",
+        "checks",
+        "warnings",
+        "error",
+        "missing"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        },
+        "checks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/probe_error"
+            }
+          ]
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checked_via": {
+          "type": "string"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "schema_version": {
+          "type": "integer"
+        },
+        "library_version": {
           "type": "string"
         }
       }
@@ -1539,7 +1611,8 @@
           "items": {
             "enum": [
               "s3",
-              "postgres"
+              "postgres",
+              "secrets"
             ]
           }
         },
@@ -1585,7 +1658,8 @@
         "kind": {
           "enum": [
             "s3",
-            "postgres"
+            "postgres",
+            "secrets"
           ]
         },
         "interface_version": {
@@ -1744,6 +1818,60 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "provisioned_at": {
+                      "$ref": "#/$defs/timestamp"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "secrets"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "url"
+                ],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "consumers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "service",
+                    "namespace",
+                    "provisioned_at"
+                  ],
+                  "properties": {
+                    "service": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "namespace": {
+                      "type": "string",
+                      "minLength": 1
                     },
                     "provisioned_at": {
                       "$ref": "#/$defs/timestamp"

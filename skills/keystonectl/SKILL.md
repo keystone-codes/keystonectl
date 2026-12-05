@@ -122,7 +122,8 @@ keystonectl --root /srv/keystone service apply file-mcp --defer-public --json
 Ask with the Questions table.
 
 - **External** means the operator already created the bucket and key, or the database and user, and puts secrets in mode 600 files.
-- **Catalog** means keystonectl starts `minio` or `postgres` once for the whole installation. Each service gets its own bucket, or its own database and user.
+- **Catalog** means keystonectl starts `minio`, `postgres`, or a secrets provider such as `secrets-service` once for the whole installation. Each service gets its own bucket, database and user, or secrets token.
+- `secrets` — shared secrets service; a need may be optional (`optional: true`). With no answer the package keeps its own store and you see `optional_resource_skipped`.
 - The second service that needs the same kind of resource is not asked again. Say it will use the provider already installed. If the operator sets a conflicting answer anyway, retell `resource_answer_ignored` and name the provider that is already bound.
 - A service may receive both a Postgres URL and the separate host, port, database, user, and sslmode fields. Do not ask the operator to choose between those forms.
 - When several providers exist, ask `KEYSTONE_SETUP_RESOURCE_S3_PACKAGE` or `KEYSTONE_SETUP_RESOURCE_POSTGRES_PACKAGE` (`source/name`).
@@ -261,6 +262,11 @@ Retell `problems` inside each item of `result.services`. They can include `conta
 | `KEYSTONE_SETUP_S3_ACCESS_KEY_FILE`, `KEYSTONE_SETUP_S3_SECRET_KEY_FILE` | Secret. Rule 2. |
 | `KEYSTONE_SETUP_RESOURCE_POSTGRES` | Where should the service store data: in Postgres you already have, or a shared Postgres on this server? Each service gets its own database. `external` or `catalog`. |
 | `KEYSTONE_SETUP_RESOURCE_POSTGRES_PACKAGE` | Several Postgres packages are in the catalogs. Name them. Which one should be installed? |
+| `KEYSTONE_SETUP_RESOURCE_SECRETS` | Where should secrets be stored: in a service you already run (external), or a new secrets provider on this server (catalog)? |
+| `KEYSTONE_SETUP_RESOURCE_SECRETS_PACKAGE` | Several secrets providers are in the catalogs. Name them. Which one should be installed? |
+| `KEYSTONE_SETUP_SECRETS_URL` | Secrets service URL without /v1 (for example `http://keystone-backend:8000/api/secrets`). |
+| `KEYSTONE_SETUP_SECRETS_TOKEN_FILE` | Secret. Rule 2. Mode 600 file with one `sst_` token for this package. |
+| `KEYSTONE_SETUP_SERVICE_{PKG}_SECRETS_TOKEN_FILE` | Same secrets token for this service only. Overrides the shared token file. Secret. Rule 2. |
 | `KEYSTONE_SETUP_POSTGRES_URL_FILE` | A single connection string can go in a mode 600 file; send the path. Or answer the separate questions. Secret. Rule 2. |
 | `KEYSTONE_SETUP_POSTGRES_HOST`, `KEYSTONE_SETUP_POSTGRES_PORT`, `KEYSTONE_SETUP_POSTGRES_DATABASE`, `KEYSTONE_SETUP_POSTGRES_USER`, `KEYSTONE_SETUP_POSTGRES_SSLMODE` | What are the Postgres host and port? What database and user did you create for this service? Should the connection be encrypted? If the server is not on this machine, use `require`. |
 | `KEYSTONE_SETUP_POSTGRES_PASSWORD_FILE` | Secret. Rule 2. |
@@ -410,6 +416,10 @@ Match `error.id`. Code and `retryable` are the registry values. Say the sentence
 | `postgres_address_mismatch` | 3 | false | The PostgreSQL URL points at a different server than the one already bound. | Use the host, port, and sslmode already recorded for PostgreSQL. Database, user, and password can differ for each service. |
 | `s3_unreachable` | 3 | true | S3 could not be reached. | Check the endpoint and the network, then run the command again. |
 | `postgres_unreachable` | 3 | true | PostgreSQL could not be reached. | Check the host, the port, and the network, then run the command again. |
+| `secrets_unreachable` | 3 | true | The secrets service could not be reached. | Check the URL and the network, then run the command again. |
+| `secrets_access_denied` | 3 | false | The secrets service refused the token. | Check that the token file holds a valid sst_ token that is not revoked. |
+| `secrets_service_unhealthy` | 3 | true | The secrets service is not ready or its key does not match its database. | Check the secrets service logs, then run the command again. |
+| `secrets_url_invalid` | 1 | false | The secrets service URL is not valid. | Give the service root without /v1, for example `http://keystone-backend:8000/api/secrets`. |
 | `provision_failed` | 3 | false | The provider could not create the consumer's access. | If the provider was not ready yet, run the command again. Otherwise fix the provider package. |
 | `docker_unavailable` | 3 | true | Docker or the keystone-resources network is not available. | Start Docker. The keystone-resources network is created when a service is deployed. |
 | `registry_name_taken` | 3 | false | That registry name is already used by an entry keystonectl does not own. | Pick another package name, or remove the hand-written registry entry. |
@@ -488,6 +498,9 @@ Warnings stay on code 0. Retell them. Do not hide them behind "done".
 | `fragment_modified` | 0 | false | A generated package fragment was edited by hand. | Move your changes into the override file, or eject the service. |
 | `generated_secrets_kept` | 0 | false | Generated secrets of a package with volumes are kept so a later install can reuse them. | Delete .keystonectl/secrets/<name>.generated.env only together with the volumes that still need those secrets. |
 | `s3_plain_http` | 0 | false | The S3 endpoint uses plain HTTP. | Prefer https:// for storage that is not on your own Docker network. |
+| `secrets_plain_http` | 0 | false | The secrets service URL uses http:// to a host outside the Docker network. | Use https, or reach the service by its container name on keystone-resources. |
+| `optional_resource_skipped` | 0 | false | An optional resource was skipped because no answer was given. | Set KEYSTONE_SETUP_RESOURCE_<KIND> (external or catalog) and run service apply. |
+| `optional_resource_now_bound` | 0 | false | The package now uses a shared resource it did not have before. | Accounts stored locally are not moved; enter them again. |
 | `postgres_plain_connection` | 0 | false | The PostgreSQL connection does not require certificate verification. | Prefer sslmode require, verify-ca, or verify-full for a server you do not run here. |
 | `s3_lifecycle_unsupported` | 0 | false | Storage works, but old uploads will not be deleted automatically. | The service still runs. Add a lifecycle rule on the bucket later if you need it. |
 | `policy_check_skipped` | 0 | false | The policy check was skipped. | Set KEYSTONE_MCP_RBAC_MODE to something other than off and point KEYSTONE_MCP_RBAC_POLICY_PATH at a policy file. |

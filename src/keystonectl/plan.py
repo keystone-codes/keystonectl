@@ -417,13 +417,19 @@ def _consumed_resources(ctx: Context) -> list[dict[str, Any]]:
             continue
         if not any(isinstance(row, dict) and row.get("service") == name for row in consumers):
             continue
-        found.append(
-            {
-                "kind": item.get("kind"),
-                "origin": item.get("origin"),
-                "provider": item.get("provider"),
-            }
-        )
+        row: dict[str, Any] = {
+            "kind": item.get("kind"),
+            "origin": item.get("origin"),
+            "provider": item.get("provider"),
+        }
+        if item.get("kind") == "secrets":
+            for consumer in consumers:
+                if isinstance(consumer, dict) and consumer.get("service") == name:
+                    namespace = consumer.get("namespace")
+                    if isinstance(namespace, str) and namespace:
+                        row["namespace"] = namespace
+                    break
+        found.append(row)
     return found
 
 
