@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Callable
 from pathlib import Path
+
+import pytest
 
 from keystonectl.output import SecretRegistry
 from keystonectl.resources.provision import existing_consumer_secret, run_provision
@@ -511,3 +515,168 @@ def test_provision_creates_keystonectl_gitignore(tmp_path: Path) -> None:
     gitignore = tmp_path / ".keystonectl" / ".gitignore"
     assert gitignore.is_file()
     assert gitignore.read_text(encoding="utf-8") == "*\n"
+
+
+SECRETS_IMAGE = "keystone-secrets@sha256:" + ("ef" * 32)
+SST = "sst_test_" + "c" * 20
+
+
+def _secrets_out_dir(args: list[str]) -> Path:
+    return Path(next(item[: -len(":/out")] for item in args if item.endswith(":/out")))
+
+
+def _docker_entrypoint(args: list[str]) -> str | None:
+    if "--entrypoint" not in args:
+        return None
+    return args[args.index("--entrypoint") + 1]
+
+
+def _make_secrets_docker(
+    payload_stdout: str,
+    *,
+    consumer: str = "box",
+    on_provision_write: Callable[[Path], None] | None = None,
+) -> Callable[..., CommandResult]:
+    stashed: dict[str, str] = {}
+
+    def docker(args, **_kwargs):
+        if tuple(args[:3]) == ("docker", "network", "inspect"):
+            return CommandResult(tuple(args), 0, "{}", "")
+        if tuple(args[:2]) != ("docker", "run"):
+            return CommandResult(tuple(args), 0, "", "")
+        entry = _docker_entrypoint(args)
+        out = _secrets_out_dir(args)
+        secret_path = out / f"{consumer}.secret"
+        if entry == "cat":
+            if not secret_path.is_file():
+                return CommandResult(tuple(args), 1, "", "missing")
+            body = stashed.get(str(secret_path), "")
+            if not body:
+                try:
+                    body = secret_path.read_text(encoding="utf-8")
+                except OSError:
+                    return CommandResult(tuple(args), 1, "", "cannot read")
+            return CommandResult(tuple(args), 0, body, "")
+        if entry == "rm":
+            name = Path(args[-1]).name
+            (out / name).unlink(missing_ok=True)
+            stashed.pop(str(out / name), None)
+            return CommandResult(tuple(args), 0, "", "")
+        if on_provision_write is not None:
+            on_provision_write(secret_path)
+        else:
+            secret_path.parent.mkdir(parents=True, exist_ok=True)
+            secret_path.write_text(SST + "\n", encoding="utf-8")
+        stashed[str(secret_path)] = SST + "\n"
+        return CommandResult(tuple(args), 0, payload_stdout, "")
+
+    return docker
+
+
+def _secrets_payload_stdout(consumer: str = "box") -> str:
+    payload = {
+        "interface": "secrets/v1",
+        "url": "http://ignored:1/api/secrets",
+        "token_file": f"/out/{consumer}.secret",
+    }
+    return json.dumps(payload) + "\n"
+
+
+def test_provision_invocation_contract_secrets(tmp_path: Path) -> None:
+    docker = _make_secrets_docker(_secrets_payload_stdout())
+    runner = FakeCommandRunner(
+        [
+            (["docker", "network", "inspect"], docker),
+            (["docker", "run"], docker),
+        ]
+    )
+    result, _package_dir, secrets = _run(
+        tmp_path,
+        runner,
+        kind="secrets",
+        image=SECRETS_IMAGE,
+        consumer="box",
+        admin={},
+        registry_name="box",
+        namespace="stdio-box/box",
+        provider_volumes=[("ks-pkg-secrets-service-data", "/data")],
+    )
+    assert result.ok
+    args = _run_args(runner)
+    assert "ks-pkg-secrets-service-data:/data" in args
+    assert args[args.index("--name") + 1] == "box"
+    assert args[args.index("--namespace") + 1] == "stdio-box/box"
+    assert "MINIO_ROOT_USER" not in args
+    assert args.count("-e") == 0
+    assert result.values["token"] == SST
+    assert SST in secrets.values
+    cat_calls = [call for call in runner.calls if _docker_entrypoint(call.args) == "cat"]
+    rm_calls = [call for call in runner.calls if _docker_entrypoint(call.args) == "rm"]
+    assert cat_calls
+    assert rm_calls
+
+
+def test_provision_secrets_does_not_prewrite_secret(tmp_path: Path) -> None:
+    docker = _make_secrets_docker(_secrets_payload_stdout())
+    runner = FakeCommandRunner(
+        [
+            (["docker", "network", "inspect"], docker),
+            (["docker", "run"], docker),
+        ]
+    )
+    _run(
+        tmp_path,
+        runner,
+        kind="secrets",
+        image=SECRETS_IMAGE,
+        consumer="box",
+        admin={},
+        registry_name="box",
+        namespace="stdio-box/box",
+    )
+    provision_call = next(
+        call
+        for call in runner.calls
+        if call.args[:2] == ("docker", "run") and _docker_entrypoint(call.args) not in {"cat", "rm"}
+    )
+    out = _secrets_out_dir(list(provision_call.args))
+    assert not (out / "box.secret").exists()
+
+
+def _write_host_unreadable_token(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (SST + "\n").encode())
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o200)
+    with pytest.raises(OSError):
+        path.read_text(encoding="utf-8")
+
+
+def test_provision_secrets_reads_token_when_host_cannot_read(tmp_path: Path) -> None:
+    docker = _make_secrets_docker(
+        _secrets_payload_stdout(),
+        on_provision_write=_write_host_unreadable_token,
+    )
+    runner = FakeCommandRunner(
+        [
+            (["docker", "network", "inspect"], docker),
+            (["docker", "run"], docker),
+        ]
+    )
+    result, _, secrets = _run(
+        tmp_path,
+        runner,
+        kind="secrets",
+        image=SECRETS_IMAGE,
+        consumer="box",
+        admin={},
+        registry_name="box",
+        namespace="stdio-box/box",
+    )
+    assert result.ok
+    assert result.values["token"] == SST
+    assert SST in secrets.values
+    assert _docker_entrypoint(runner.calls[-1].args) == "rm"

@@ -46,6 +46,14 @@ def rotate_secret(
     clock: Callable[[], datetime],
 ) -> Result:
     """Rotate a catalog consumer secret, then recreate the containers that use it."""
+    if kind == "secrets":
+        return _error(
+            _COMMAND,
+            name,
+            "usage",
+            "rotate-secret supports s3 and postgres. To replace a secrets token, revoke it on "
+            "the secrets service, then run service remove and service install for the package.",
+        )
     lock = _load_lock(root)
     entry = _entry(lock, name)
     if entry is None:

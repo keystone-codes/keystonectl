@@ -1,4 +1,4 @@
-"""Bind needs for s3/v1 and postgres/v1: external resource or one catalog provider."""
+"""Bind needs for s3/v1, postgres/v1 and secrets/v1: external resource or one catalog provider."""
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ from keystonectl.resources.provision import (
     run_provision,
 )
 from keystonectl.resources.s3_probe import S3Params, probe_s3
+from keystonectl.resources.secrets_probe import SecretsParams, probe_secrets
 from keystonectl.sources import (
     Resolution,
     ResolvedPackage,
@@ -68,6 +69,15 @@ _PG_PROBE_ERRORS = {
     "not_isolated": "postgres_not_isolated",
     "extension_missing": "postgres_extension_missing",
 }
+_SECRETS_PROBE_ERRORS = {
+    "auth_failed": "secrets_access_denied",
+    "unhealthy": "secrets_service_unhealthy",
+}
+_PROBE_KIND = {
+    "s3": (_S3_PROBE_ERRORS, "s3_unreachable", "s3_access_denied"),
+    "postgres": (_PG_PROBE_ERRORS, "postgres_unreachable", "postgres_access_denied"),
+    "secrets": (_SECRETS_PROBE_ERRORS, "secrets_unreachable", "secrets_access_denied"),
+}
 _SPECIFIC = {
     "s3": {
         "bucket": "S3_BUCKET",
@@ -79,6 +89,41 @@ _SPECIFIC = {
         "user": "POSTGRES_USER",
         "password": "POSTGRES_PASSWORD_FILE",
         "url": "POSTGRES_URL_FILE",
+    },
+    "secrets": {
+        "token": "SECRETS_TOKEN_FILE",
+    },
+}
+_CONNECT_TITLES = {
+    "s3": "Connect s3 storage for {package}",
+    "postgres": "Connect a PostgreSQL database for {package}",
+    "secrets": "Connect the secrets service for {package}",
+}
+_EXTERNAL_PROBE_TITLES = {
+    "s3": "Check the external S3 storage for {package}",
+    "postgres": "Check the external PostgreSQL database for {package}",
+    "secrets": "Check the external secrets service for {package}",
+}
+_VAR_FOR_PARAM = {
+    "s3": {
+        "endpoint": "KEYSTONE_SETUP_S3_ENDPOINT",
+        "region": "KEYSTONE_SETUP_S3_REGION",
+        "bucket": "KEYSTONE_SETUP_S3_BUCKET",
+        "access_key": "KEYSTONE_SETUP_S3_ACCESS_KEY_FILE",
+        "secret_key": "KEYSTONE_SETUP_S3_SECRET_KEY_FILE",
+        "path_style": "KEYSTONE_SETUP_S3_PATH_STYLE",
+    },
+    "postgres": {
+        "host": "KEYSTONE_SETUP_POSTGRES_HOST",
+        "port": "KEYSTONE_SETUP_POSTGRES_PORT",
+        "database": "KEYSTONE_SETUP_POSTGRES_DATABASE",
+        "user": "KEYSTONE_SETUP_POSTGRES_USER",
+        "password": "KEYSTONE_SETUP_POSTGRES_PASSWORD_FILE",
+        "sslmode": "KEYSTONE_SETUP_POSTGRES_SSLMODE",
+    },
+    "secrets": {
+        "url": "KEYSTONE_SETUP_SECRETS_URL",
+        "token": "KEYSTONE_SETUP_SECRETS_TOKEN_FILE",
     },
 }
 _INSECURE_SSL = frozenset({"disable", "allow", "prefer"})
@@ -227,7 +272,14 @@ def _question(var: str, text: str | None = None, **overrides: Any) -> Question:
 
 
 def _choice_question(kind: str, package: str) -> Question:
-    if kind == "s3":
+    if kind == "secrets":
+        text = (
+            f"Where should {package} keep its secrets: in a secrets service you already run, "
+            "for example Keystone (external), or in a new keystone-secrets service on this "
+            "server (catalog)?"
+        )
+        var = "KEYSTONE_SETUP_RESOURCE_SECRETS"
+    elif kind == "s3":
         text = (
             f"Where should {package} keep files: in S3 storage you already have (external), "
             "or in a new MinIO on this server (catalog)?"
@@ -243,17 +295,52 @@ def _choice_question(kind: str, package: str) -> Question:
 
 
 def _connect_title(kind: str, package: str) -> str:
-    if kind == "s3":
-        return f"Connect s3 storage for {package}"
-    return f"Connect a PostgreSQL database for {package}"
+    return _CONNECT_TITLES[kind].format(package=package)
 
 
-def _provision_title(kind: str, package: str, provider: str, extensions: list[str]) -> str:
+def _provision_title(
+    kind: str,
+    package: str,
+    provider: str,
+    extensions: list[str],
+    *,
+    registry_name: str | None = None,
+    namespace: str | None = None,
+) -> str:
     if kind == "s3":
         return f"Create bucket {package} and user {package} in {provider}"
+    if kind == "secrets":
+        return (
+            f"Issue a secrets token {registry_name or package} for {namespace or '?'} in {provider}"
+        )
     ident = consumer_ident(package)
     listed = ", ".join(extensions) if extensions else "none"
     return f"Create database {ident} and user {ident} in {provider}, extensions: {listed}"
+
+
+def _warn_optional_now_bound(
+    ctx: Context,
+    work: _Work,
+    manifest: Mapping[str, Any],
+    need: Mapping[str, Any],
+    kind: str,
+) -> None:
+    if not need.get("optional"):
+        return
+    package = str(manifest.get("name") or "")
+    service = _service(ctx.lock, package)
+    if service is None:
+        return
+    listed = service.get("resources") if isinstance(service.get("resources"), list) else []
+    if kind in listed:
+        return
+    work.warnings.append(
+        warning(
+            "optional_resource_now_bound",
+            f"{package} now uses the shared {kind} service. Accounts it kept in its own store "
+            "are not moved: enter them again.",
+        )
+    )
 
 
 def _env_with_saved_secret(
@@ -652,6 +739,9 @@ def _external_values(
             "port": _question("KEYSTONE_SETUP_POSTGRES_PORT"),
             "sslmode": _question("KEYSTONE_SETUP_POSTGRES_SSLMODE"),
         },
+        "secrets": {
+            "url": _question("KEYSTONE_SETUP_SECRETS_URL"),
+        },
     }
     consumer_questions = {
         "s3": {
@@ -663,6 +753,9 @@ def _external_values(
             "database": _question("KEYSTONE_SETUP_POSTGRES_DATABASE"),
             "user": _question("KEYSTONE_SETUP_POSTGRES_USER"),
             "password": _question("KEYSTONE_SETUP_POSTGRES_PASSWORD_FILE"),
+        },
+        "secrets": {
+            "token": _question("KEYSTONE_SETUP_SECRETS_TOKEN_FILE"),
         },
     }
     try:
@@ -704,6 +797,33 @@ def _external_values(
         )
     if kind == "postgres":
         values["url"] = interface_url(values)
+    if kind == "secrets":
+        url = values.get("url", "").strip().rstrip("/")
+        values["url"] = url
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or url.endswith("/v1"):
+            _fail(
+                ctx,
+                "secrets_url_invalid",
+                ERRORS["secrets_url_invalid"].title,
+            )
+            return None
+        token = values.get("token", "")
+        if not token.startswith("sst_") or any(item.isspace() for item in token):
+            _fail(
+                ctx,
+                "usage",
+                "KEYSTONE_SETUP_SECRETS_TOKEN_FILE must hold one sst_… token.",
+            )
+            return None
+        host = parsed.hostname or ""
+        if url.startswith("http://") and host and "." in host:
+            work.warnings.append(
+                warning(
+                    "secrets_plain_http",
+                    "The secrets service URL uses http:// to a host outside the Docker network.",
+                )
+            )
     return values
 
 
@@ -786,10 +906,22 @@ def _decide_need(ctx: Context, manifest: Mapping[str, Any], need: Mapping[str, A
 
     if bound is not None and bound.get("origin") == "catalog":
         provider = str(bound.get("provider") or "")
+        from keystonectl.generate.install import _registry_name
+
+        reg_name = _registry_name(ctx, manifest)
+        ns = str(need.get("namespace") or "")
+        _warn_optional_now_bound(ctx, work, manifest, need, kind)
         work.actions.append(
             {
                 "id": "consumer.provision",
-                "title": _provision_title(kind, package, provider, extensions),
+                "title": _provision_title(
+                    kind,
+                    package,
+                    provider,
+                    extensions,
+                    registry_name=reg_name,
+                    namespace=ns,
+                ),
                 "status": "planned",
             }
         )
@@ -827,11 +959,7 @@ def _decide_need(ctx: Context, manifest: Mapping[str, Any], need: Mapping[str, A
             work.actions.append(
                 {
                     "id": "external.probe",
-                    "title": (
-                        f"Check the external S3 storage for {package}"
-                        if kind == "s3"
-                        else f"Check the external PostgreSQL database for {package}"
-                    ),
+                    "title": _EXTERNAL_PROBE_TITLES[kind].format(package=package),
                     "status": "planned",
                 }
             )
@@ -844,6 +972,17 @@ def _decide_need(ctx: Context, manifest: Mapping[str, Any], need: Mapping[str, A
         _fail(ctx, exc.error_id, exc.message, hint=exc.hint)
         return work
     if origin is None:
+        if need.get("optional"):
+            work.warnings.append(
+                warning(
+                    "optional_resource_skipped",
+                    f"{package} runs without {kind}: it keeps its data in its own store. "
+                    f"To connect the shared {kind} service, set "
+                    f"KEYSTONE_SETUP_RESOURCE_{kind.upper()} (external or catalog) and run "
+                    "service apply.",
+                )
+            )
+            return work
         work.questions.append(choice)
         work.actions.append(
             {
@@ -853,6 +992,7 @@ def _decide_need(ctx: Context, manifest: Mapping[str, Any], need: Mapping[str, A
             }
         )
         return work
+    _warn_optional_now_bound(ctx, work, manifest, need, kind)
     if origin not in {"external", "catalog"}:
         _fail(
             ctx,
@@ -885,11 +1025,7 @@ def _decide_need(ctx: Context, manifest: Mapping[str, Any], need: Mapping[str, A
             work.actions.append(
                 {
                     "id": "external.probe",
-                    "title": (
-                        f"Check the external S3 storage for {package}"
-                        if kind == "s3"
-                        else f"Check the external PostgreSQL database for {package}"
-                    ),
+                    "title": _EXTERNAL_PROBE_TITLES[kind].format(package=package),
                     "status": "planned",
                 }
             )
@@ -936,10 +1072,21 @@ def _decide_need(ctx: Context, manifest: Mapping[str, Any], need: Mapping[str, A
                 "status": "planned",
             }
         )
+    from keystonectl.generate.install import _registry_name
+
+    reg_name = _registry_name(ctx, manifest)
+    ns = str(need.get("namespace") or "")
     work.actions.append(
         {
             "id": "consumer.provision",
-            "title": _provision_title(kind, package, name, extensions),
+            "title": _provision_title(
+                kind,
+                package,
+                name,
+                extensions,
+                registry_name=reg_name,
+                namespace=ns,
+            ),
             "status": "planned",
         }
     )
@@ -990,7 +1137,11 @@ def _decide_provider(ctx: Context, manifest: Mapping[str, Any]) -> _Work:
     provides = manifest.get("provides") if isinstance(manifest.get("provides"), dict) else {}
     kind = str(provides.get("kind") or "")
     if kind not in INTERFACES:
-        _fail(ctx, "manifest_invalid", f"{name} does not provide s3/v1 or postgres/v1.")
+        _fail(
+            ctx,
+            "manifest_invalid",
+            f"{name} does not provide s3/v1, postgres/v1 or secrets/v1.",
+        )
         return work
     problem = _version_problem(name, kind, provides.get("version"), provider_name=name)
     if problem:
@@ -1233,7 +1384,7 @@ def _public_probe(report: Any, secrets: SecretRegistry) -> dict[str, Any]:
     error = data.get("error")
     if isinstance(error, dict) and isinstance(error.get("message"), str):
         error["message"] = secrets.redact(error["message"])
-    for key in ("access_key", "secret_key", "password", "url"):
+    for key in ("access_key", "secret_key", "password", "url", "token"):
         data.pop(key, None)
     return data
 
@@ -1261,17 +1412,15 @@ def _map_probe(ctx: Context, kind: str, report: Any) -> bool:
             _fail(ctx, "manifest_invalid", "The resource probe reported missing parameters.")
         return False
     if code == 3:
-        error_id = "s3_unreachable" if kind == "s3" else "postgres_unreachable"
-        message = ERRORS[error_id].title
+        _, unreachable_id, _ = _PROBE_KIND[kind]
+        message = ERRORS[unreachable_id].title
         if report.error is not None and report.error.message:
             message = ctx.secrets.redact(report.error.message)
-        _fail(ctx, error_id, message)
+        _fail(ctx, unreachable_id, message)
         return False
     probe_code = report.error.code if report.error is not None else ""
-    table = _S3_PROBE_ERRORS if kind == "s3" else _PG_PROBE_ERRORS
-    error_id = table.get(
-        probe_code, "s3_access_denied" if kind == "s3" else "postgres_access_denied"
-    )
+    table, _, denied_default = _PROBE_KIND[kind]
+    error_id = table.get(probe_code, denied_default)
     message = ERRORS[error_id].title
     if probe_code == "extension_missing" and report.error is not None:
         names = report.error.missing_extensions or []
@@ -1284,29 +1433,29 @@ def _map_probe(ctx: Context, kind: str, report: Any) -> bool:
 
 
 def _var_for_param(kind: str, name: str) -> str | None:
-    if kind == "s3":
-        return {
-            "endpoint": "KEYSTONE_SETUP_S3_ENDPOINT",
-            "region": "KEYSTONE_SETUP_S3_REGION",
-            "bucket": "KEYSTONE_SETUP_S3_BUCKET",
-            "access_key": "KEYSTONE_SETUP_S3_ACCESS_KEY_FILE",
-            "secret_key": "KEYSTONE_SETUP_S3_SECRET_KEY_FILE",
-            "path_style": "KEYSTONE_SETUP_S3_PATH_STYLE",
-        }.get(name)
-    return {
-        "host": "KEYSTONE_SETUP_POSTGRES_HOST",
-        "port": "KEYSTONE_SETUP_POSTGRES_PORT",
-        "database": "KEYSTONE_SETUP_POSTGRES_DATABASE",
-        "user": "KEYSTONE_SETUP_POSTGRES_USER",
-        "password": "KEYSTONE_SETUP_POSTGRES_PASSWORD_FILE",
-        "sslmode": "KEYSTONE_SETUP_POSTGRES_SSLMODE",
-    }.get(name)
+    return _VAR_FOR_PARAM.get(kind, {}).get(name)
 
 
 def _swap_endpoint(endpoint: str, ip: str) -> str:
     parsed = urlparse(endpoint)
     port = f":{parsed.port}" if parsed.port else ""
     return urlunparse((parsed.scheme or "http", f"{ip}{port}", "", "", "", ""))
+
+
+def _swap_url(url: str, ip: str) -> str:
+    parsed = urlparse(url)
+    port = f":{parsed.port}" if parsed.port else ""
+    netloc = f"{ip}{port}"
+    return urlunparse(
+        (
+            parsed.scheme or "http",
+            netloc,
+            parsed.path,
+            parsed.params,
+            parsed.query,
+            parsed.fragment,
+        )
+    )
 
 
 def _container_ip(ctx: Context, name: str) -> str | None:
@@ -1333,6 +1482,10 @@ def _host_without_dot(host: str) -> bool:
     return bool(host) and "." not in host and not host.startswith("[")
 
 
+def _secrets_params(values: Mapping[str, str]) -> SecretsParams:
+    return SecretsParams(url=values["url"], token=values["token"])
+
+
 def _probe_external(ctx: Context, kind: str, values: dict[str, str], extensions: list[str]) -> bool:
     ip: str | None = None
     if kind == "s3":
@@ -1342,6 +1495,14 @@ def _probe_external(ctx: Context, kind: str, values: dict[str, str], extensions:
         report = probe_s3(
             _s3_params(values),
             connect_endpoint=_swap_endpoint(values["endpoint"], ip) if ip else None,
+        )
+    elif kind == "secrets":
+        host = urlparse(values["url"]).hostname or ""
+        if _host_without_dot(host):
+            ip = _find_alias_ip(ctx, host)
+        report = probe_secrets(
+            _secrets_params(values),
+            connect_url=_swap_url(values["url"], ip) if ip else None,
         )
     else:
         host = values["host"]
@@ -1515,6 +1676,13 @@ def _commit_consumer(
             "bucket": values["bucket"],
             "provisioned_at": now,
         }
+    elif kind == "secrets":
+        params = {"url": values["url"]}
+        consumer = {
+            "service": consumer_package.name,
+            "namespace": str(need.get("namespace") or ""),
+            "provisioned_at": now,
+        }
     else:
         params = {
             "host": values["host"],
@@ -1592,6 +1760,34 @@ def _apply_external(
     )
 
 
+def _provider_volume_mounts(
+    provider_name: str, provider_manifest: Mapping[str, Any]
+) -> list[tuple[str, str]]:
+    provides = (
+        provider_manifest.get("provides")
+        if isinstance(provider_manifest.get("provides"), dict)
+        else {}
+    )
+    role = provides.get("container")
+    containers = (
+        provider_manifest.get("containers")
+        if isinstance(provider_manifest.get("containers"), dict)
+        else {}
+    )
+    spec = containers.get(role) if isinstance(role, str) else None
+    if not isinstance(spec, dict):
+        return []
+    mounts: list[tuple[str, str]] = []
+    for item in spec.get("volumes") or []:
+        if not isinstance(item, dict):
+            continue
+        volume = item.get("name")
+        path = item.get("path")
+        if isinstance(volume, str) and isinstance(path, str):
+            mounts.append((f"ks-pkg-{provider_name}-{volume}", path))
+    return mounts
+
+
 def _apply_catalog(
     ctx: Context,
     manifest: Mapping[str, Any],
@@ -1650,12 +1846,17 @@ def _apply_catalog(
     if provider_manifest is None:
         return
     host, port = _container_address(provider_manifest)
-    admin = _admin_values(ctx, provider_manifest)
+    admin = {} if kind == "secrets" else _admin_values(ctx, provider_manifest)
     extensions = _extensions(need)
     ident = consumer_ident(package) if kind == "postgres" else package
+    from keystonectl.generate.install import _registry_name
+
+    registry_name = _registry_name(ctx, manifest)
+    namespace = str(need.get("namespace") or "")
     secret = existing_consumer_secret(
         _env_with_saved_secret(ctx.root, package, manifest, need, kind),
         need.get("bind_env") or {},
+        kind=kind,
     )
     package_dir = package_cache(ctx.root, source, name, provider_package.version)
     if provider_package.path != ".":
@@ -1677,6 +1878,11 @@ def _apply_catalog(
         port=port if kind == "postgres" else None,
         database=ident if kind == "postgres" else None,
         extensions=extensions if kind == "postgres" else (),
+        registry_name=registry_name if kind == "secrets" else None,
+        namespace=namespace if kind == "secrets" else None,
+        provider_volumes=_provider_volume_mounts(name, provider_manifest)
+        if kind == "secrets"
+        else (),
     )
     if not result.ok:
         retryable = result.retryable
@@ -1695,6 +1901,8 @@ def _apply_catalog(
             "true" if str(values.get("path_style")).lower() in {"true", "1"} else "false"
         )
         values["endpoint"] = f"http://{host}:{port}"
+    elif kind == "secrets":
+        values["url"] = f"http://{host}:{port}"
     else:
         values["host"] = host
         values["port"] = str(port)
@@ -1719,6 +1927,11 @@ def _apply_catalog(
         report = probe_s3(
             _s3_params(values),
             connect_endpoint=_swap_endpoint(values["endpoint"], ip) if ip else None,
+        )
+    elif kind == "secrets":
+        report = probe_secrets(
+            _secrets_params(values),
+            connect_url=_swap_url(values["url"], ip) if ip else None,
         )
     else:
         report = probe_postgres(
@@ -1782,10 +1995,13 @@ def _apply_direct(ctx: Context, manifest: Mapping[str, Any]) -> None:
             "region": "us-east-1",
             "path_style": True,
         }
+    elif kind == "secrets":
+        params = {"url": f"http://{host}:{port}"}
     else:
         params = {"host": host, "port": port, "sslmode": "disable"}
     now = _stamp(ctx)
-    _admin_values(ctx, manifest)
+    if kind != "secrets":
+        _admin_values(ctx, manifest)
     entry = _ensure_service(
         ctx.lock,
         package=ctx.resolved,
@@ -1873,6 +2089,9 @@ class ResourcesStep:
                     except AnswerError as exc:
                         _fail(ctx, exc.error_id, exc.message, hint=exc.hint)
                         break
+                    if origin is None and need.get("optional"):
+                        # Optional needs without an operator answer stay on local storage.
+                        continue
                     if origin == "catalog":
                         _apply_catalog(ctx, manifest, need)
                     elif origin == "external":
@@ -1912,8 +2131,14 @@ def unbind_consumer(lock: dict[str, Any], pkg: str) -> list[str]:
                 kept.append(consumer)
                 continue
             provider = _origin_label(resource)
-            if resource.get("kind") == "s3":
+            kind = str(resource.get("kind") or "")
+            if kind == "s3":
                 messages.append(f"bucket {consumer.get('bucket')} in s3 ({provider}) was kept")
+            elif kind == "secrets":
+                messages.append(
+                    f"the secrets token of {pkg} issued by {provider} stays valid; revoke it on "
+                    "the secrets service (keystone-secrets tokens revoke)"
+                )
             else:
                 messages.append(
                     f"database {consumer.get('database')} in postgres ({provider}) was kept"
@@ -1975,7 +2200,12 @@ def idle_catalog_providers(lock: Mapping[str, Any]) -> list[tuple[str, str]]:
 
 
 def provider_unused_message(provider: str, kind: str, volume_names: list[str]) -> str:
-    kept_label = "kept buckets" if kind == "s3" else "kept databases"
+    if kind == "secrets":
+        kept_label = "kept tokens and secrets"
+    elif kind == "s3":
+        kept_label = "kept buckets"
+    else:
+        kept_label = "kept databases"
     volumes = ", ".join(volume_names) if volume_names else "the provider volumes"
     return (
         f"{provider} has no consumers left. Its data, including the {kept_label}, "

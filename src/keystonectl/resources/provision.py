@@ -32,6 +32,7 @@ _STDOUT_DROPPED = frozenset(
         "sslmode",
         "database",
         "user",
+        "token",
     }
 )
 
@@ -59,8 +60,12 @@ def consumer_secret_path(root: Path, package: str, kind: str) -> Path:
 def existing_consumer_secret(
     env: Mapping[str, str],
     bind_env: Mapping[str, str],
+    *,
+    kind: str | None = None,
 ) -> str | None:
     """Return a consumer secret already stored for this package, if any."""
+    if kind == "secrets":
+        return None
     for param in ("secret_key", "password"):
         name = bind_env.get(param)
         if isinstance(name, str) and env.get(name):
@@ -102,6 +107,56 @@ def _read_secret(path: Path, fallback: str) -> str:
     return text
 
 
+def _read_secrets_token_file(
+    runner: CommandRunner,
+    *,
+    out_dir: Path,
+    consumer: str,
+    image: str,
+) -> tuple[str | None, str]:
+    """Read a token written by the provision container (often uid 10001, mode 600)."""
+    rel = f"{consumer}.secret"
+    path = out_dir / rel
+    if not path.is_file():
+        return None, "The provision script did not write a sst_ token."
+    cat_args = [
+        "docker",
+        "run",
+        "--rm",
+        "--user",
+        "0",
+        "-v",
+        f"{out_dir}:/out",
+        "--entrypoint",
+        "cat",
+        image,
+        f"/out/{rel}",
+    ]
+    result = runner.run(cat_args)
+    if result.returncode != 0:
+        return None, "The provision script did not write a sst_ token."
+    written = result.stdout.removesuffix("\n").strip()
+    if not written.startswith("sst_"):
+        return None, "The provision script did not write a sst_ token."
+    runner.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--user",
+            "0",
+            "-v",
+            f"{out_dir}:/out",
+            "--entrypoint",
+            "rm",
+            image,
+            "-f",
+            f"/out/{rel}",
+        ]
+    )
+    return written, ""
+
+
 def _write_secret(directory: Path, consumer: str, secret: str) -> None:
     path = directory / f"{consumer}.secret"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -128,12 +183,17 @@ def _command(
     port: int | None,
     database: str | None,
     extensions: Sequence[str],
+    registry_name: str | None,
+    namespace: str | None,
+    provider_volumes: Sequence[tuple[str, str]],
 ) -> list[str]:
     args = ["docker", "run", "--rm", "--network", RESOURCE_NETWORK]
     for name in admin_names:
         args.extend(["-e", name])
     if kind == "s3":
         args.extend(["-e", "MC_CONFIG_DIR=/tmp/mc"])
+    for volume_name, mount_path in provider_volumes:
+        args.extend(["-v", f"{volume_name}:{mount_path}"])
     args.extend(
         [
             "-v",
@@ -152,7 +212,7 @@ def _command(
     )
     if kind == "s3":
         args.extend(["--endpoint", endpoint or ""])
-    else:
+    elif kind == "postgres":
         joined = ",".join(extensions)
         args.extend(
             [
@@ -164,6 +224,15 @@ def _command(
                 database or "",
                 "--extensions",
                 joined,
+            ]
+        )
+    elif kind == "secrets":
+        args.extend(
+            [
+                "--name",
+                registry_name or "",
+                "--namespace",
+                namespace or "",
             ]
         )
     return args
@@ -186,11 +255,19 @@ def _parse_stdout(kind: str, stdout: str) -> tuple[dict[str, Any] | None, str]:
     expected = f"{kind}/v1"
     if payload.get("interface") != expected:
         return None, f"The provision script did not return {expected}."
-    required = (
-        ("endpoint", "region", "bucket", "access_key", "path_style", "secret_key_file")
-        if kind == "s3"
-        else ("host", "port", "database", "user", "sslmode", "password_file")
-    )
+    if kind == "s3":
+        required = (
+            "endpoint",
+            "region",
+            "bucket",
+            "access_key",
+            "path_style",
+            "secret_key_file",
+        )
+    elif kind == "secrets":
+        required = ("url", "token_file")
+    else:
+        required = ("host", "port", "database", "user", "sslmode", "password_file")
     missing = [name for name in required if name not in payload]
     if missing:
         return None, f"The provision result is missing {', '.join(missing)}."
@@ -214,6 +291,9 @@ def run_provision(
     port: int | None = None,
     database: str | None = None,
     extensions: Sequence[str] = (),
+    registry_name: str | None = None,
+    namespace: str | None = None,
+    provider_volumes: Sequence[tuple[str, str]] = (),
 ) -> ProvisionResult:
     """Run provision.sh. The consumer secret is read back from the temp file."""
     if not _network_present(runner):
@@ -230,11 +310,13 @@ def run_provision(
 
     out_dir = private_subdir(Path(root), "tmp") / uuid.uuid4().hex
     out_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(out_dir, 0o700)
+    os.chmod(out_dir, 0o733 if kind == "secrets" else 0o700)
     chosen = secret if secret else token_hex(32)
-    secrets.register(chosen)
+    if kind != "secrets":
+        secrets.register(chosen)
     try:
-        _write_secret(out_dir, consumer, chosen)
+        if kind != "secrets":
+            _write_secret(out_dir, consumer, chosen)
         args = _command(
             kind=kind,
             image=image,
@@ -248,6 +330,9 @@ def run_provision(
             port=port,
             database=database,
             extensions=extensions,
+            registry_name=registry_name,
+            namespace=namespace,
+            provider_volumes=provider_volumes,
         )
         result = runner.run(args, env=dict(admin))
         if result.returncode == 3:
@@ -257,14 +342,24 @@ def run_provision(
         payload, problem = _parse_stdout(kind, result.stdout)
         if payload is None:
             return _fail(problem)
-        secret_path = out_dir / f"{consumer}.secret"
-        written = _read_secret(secret_path, chosen)
-        secrets.register(written)
+        if kind == "secrets":
+            written, problem = _read_secrets_token_file(
+                runner, out_dir=out_dir, consumer=consumer, image=image
+            )
+            if written is None:
+                return _fail(problem)
+            secrets.register(written)
+        else:
+            secret_path = out_dir / f"{consumer}.secret"
+            written = _read_secret(secret_path, chosen)
+            secrets.register(written)
         values = {key: str(value) for key, value in payload.items() if key not in _STDOUT_DROPPED}
         if kind == "s3":
             values["secret_key"] = written
             if endpoint is not None:
                 values["endpoint"] = endpoint
+        elif kind == "secrets":
+            values["token"] = written
         else:
             values["password"] = written
             if host is not None:

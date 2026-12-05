@@ -883,12 +883,16 @@ Same order as `bundle plan`, then `service apply` for each package. Already inst
 | KEYSTONE_SETUP_RESOURCE_POSTGRES_PACKAGE | choice | Which PostgreSQL provider from the catalogs should be installed? | I02 |
 | KEYSTONE_SETUP_RESOURCE_S3 | choice | Where should the package keep files: in S3 storage you already have (external), or in a new MinIO on this server (catalog)? | I02 |
 | KEYSTONE_SETUP_RESOURCE_S3_PACKAGE | choice | Which S3 provider from the catalogs should be installed? | I02 |
+| KEYSTONE_SETUP_RESOURCE_SECRETS | choice | Where should the package keep its secrets: in a secrets service you already run, for example Keystone (external), or in a new keystone-secrets service on this server (catalog)? | I02 |
+| KEYSTONE_SETUP_RESOURCE_SECRETS_PACKAGE | choice | Which secrets provider from the catalogs should be installed? | I02 |
 | KEYSTONE_SETUP_S3_ACCESS_KEY_FILE | file | Path to a mode 600 file with the S3 access key. | I02 |
 | KEYSTONE_SETUP_S3_BUCKET | text | S3 bucket name for this package (for example docs-mcp). | I02 |
 | KEYSTONE_SETUP_S3_ENDPOINT | text | S3 endpoint URL (for example https://s3.amazonaws.com). | I02 |
 | KEYSTONE_SETUP_S3_PATH_STYLE | text | Use path-style S3 URLs? Answer true or false. | I02 |
 | KEYSTONE_SETUP_S3_REGION | text | S3 region (for example us-east-1). | I02 |
 | KEYSTONE_SETUP_S3_SECRET_KEY_FILE | file | Path to a mode 600 file with the S3 secret key. | I03 |
+| KEYSTONE_SETUP_SECRETS_TOKEN_FILE | file | Path to a mode 600 file with the sst_ token for this package. | I02 |
+| KEYSTONE_SETUP_SECRETS_URL | text | Secrets service URL without /v1 (for example http://keystone-backend:8000/api/secrets). | I02 |
 | KEYSTONE_SETUP_SERVICE_{PKG}_ENV_{NAME} | text | Value of {NAME} for package {PKG}. | I03 |
 | KEYSTONE_SETUP_SERVICE_{PKG}_NAMESPACE | text | Choose another prefix for {PKG}'s tools (letters, digits, '-' or '_'). | I03 |
 | KEYSTONE_SETUP_SERVICE_{PKG}_POSTGRES_DATABASE | text | PostgreSQL database for package {PKG}. Overrides KEYSTONE_SETUP_POSTGRES_DATABASE. | I01 |
@@ -898,6 +902,7 @@ Same order as `bundle plan`, then `service apply` for each package. Already inst
 | KEYSTONE_SETUP_SERVICE_{PKG}_S3_ACCESS_KEY_FILE | file | Path to a mode 600 file with the S3 access key for package {PKG}. | I01 |
 | KEYSTONE_SETUP_SERVICE_{PKG}_S3_BUCKET | text | S3 bucket for package {PKG}. Overrides KEYSTONE_SETUP_S3_BUCKET. | I01 |
 | KEYSTONE_SETUP_SERVICE_{PKG}_S3_SECRET_KEY_FILE | file | Path to a mode 600 file with the S3 secret key for package {PKG}. | I03 |
+| KEYSTONE_SETUP_SERVICE_{PKG}_SECRETS_TOKEN_FILE | file | Path to a mode 600 file with the sst_ token for package {PKG}. Overrides KEYSTONE_SETUP_SECRETS_TOKEN_FILE. | I01 |
 | KEYSTONE_SETUP_SERVICE_{PKG}_SECRET_{NAME}_FILE | file | Path to a mode 600 file holding secret {NAME} for package {PKG}. | I03 |
 
 | Id | Code | Retryable | Action |
@@ -993,6 +998,10 @@ Same order as `bundle plan`, then `service apply` for each package. Already inst
 | s3_wrong_region | 3 | false | Set KEYSTONE_SETUP_S3_REGION to the bucket's region. |
 | secret_file_unsafe | 3 | false | Use a regular file owned by you or root and run chmod 600. |
 | secret_in_argument | 1 | false | Secrets are accepted only as a path to a mode 600 file, via the environment. |
+| secrets_access_denied | 3 | false | Check that the token file holds a valid sst_ token that is not revoked. |
+| secrets_service_unhealthy | 3 | true | Check the secrets service logs, then run the command again. |
+| secrets_unreachable | 3 | true | Check the URL and the network, then run the command again. |
+| secrets_url_invalid | 1 | false | Give the service root without /v1, for example http://keystone-backend:8000/api/secrets. |
 | service_unhealthy | 3 | true | Read the container log and run the command again. |
 | source_exists | 3 | false | Pick another --name, or edit sources.yaml. |
 | source_invalid | 3 | false | Use an https://, ssh://, git@host:path, or file:// URL. http:// is refused. |
@@ -1030,6 +1039,8 @@ Same order as `bundle plan`, then `service apply` for each package. Already inst
 | keystone_wiring_stale | warning | false | Recreate it with all compose files, for example `docker compose -f docker-compose.yml -f docker-compose.packages.yml up -d --force-recreate --no-deps <keystone service>`. |
 | layout_changed | warning | false | Review the listed fields. The lock was updated to match the compose file. |
 | local_source | warning | false | file:// is for tests and local development, not for a shared catalog. |
+| optional_resource_now_bound | warning | false | Accounts stored locally are not moved; enter them again. |
+| optional_resource_skipped | warning | false | Set KEYSTONE_SETUP_RESOURCE_<KIND> (external or catalog) and run service apply. |
 | orphan_fragment | warning | false | Remove the file or install the package that owns it. |
 | override_not_included | warning | false | Run keystonectl service apply <name> to include it. |
 | override_unchecked | warning | false | Fix the compose files and run keystonectl check again. |
@@ -1055,6 +1066,7 @@ Same order as `bundle plan`, then `service apply` for each package. Already inst
 | resource_answer_ignored | warning | false | The installation already has one provider for this kind; every service uses it. To move a service elsewhere, remove it and the provider first. |
 | s3_lifecycle_unsupported | warning | false | The service still runs. Add a lifecycle rule on the bucket later if you need it. |
 | s3_plain_http | warning | false | Prefer https:// for storage that is not on your own Docker network. |
+| secrets_plain_http | warning | false | Use https, or reach the service by its container name on keystone-resources. |
 | snapshot_moved | warning | false | keystone-mcp now reads the snapshot from keystonectl/. |
 | stale_external_resource | warning | false | service plan/apply for a package that needs this kind drops it automatically. |
 | tls_untrusted | warning | false | The service answered. Install the certificate in the system trust store if clients should trust it. |

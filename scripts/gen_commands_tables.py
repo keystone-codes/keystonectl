@@ -24,7 +24,12 @@ def _owner(var: str) -> str:
     if "NAMESPACE" in var or "_ENV_" in var or "_SECRET_" in var:
         return "I03"
     if var.startswith(
-        ("KEYSTONE_SETUP_RESOURCE_", "KEYSTONE_SETUP_S3_", "KEYSTONE_SETUP_POSTGRES_")
+        (
+            "KEYSTONE_SETUP_RESOURCE_",
+            "KEYSTONE_SETUP_S3_",
+            "KEYSTONE_SETUP_POSTGRES_",
+            "KEYSTONE_SETUP_SECRETS_",
+        )
     ):
         return "I02"
     if any(part in var for part in ("TLS", "DOMAIN", "CERT", "CONFIRM", "PUBLIC")):

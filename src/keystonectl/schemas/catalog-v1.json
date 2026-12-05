@@ -92,7 +92,7 @@
       "required": ["kind", "version"],
       "properties": {
         "kind": {
-          "enum": ["s3", "postgres"]
+          "enum": ["s3", "postgres", "secrets"]
         },
         "version": {
           "const": 1

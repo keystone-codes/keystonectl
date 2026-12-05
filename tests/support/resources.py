@@ -28,6 +28,8 @@ SECRET_KEY = "wJalrXUtnFEMI7SECRETKEY32charsxx"
 PG_PASSWORD = "pg-password-value-0123456789abcdef"
 BASE_ENV = {"KEYSTONE_SETUP_KEYSTONE_MCP_VERSION": "0.5.0"}
 _CLOCK = datetime(2026, 10, 13, 12, 0, tzinfo=UTC)
+# Host may not read provision tokens (mode 0200); fake docker cat reads as root.
+_SECRETS_ROOT_READ: dict[tuple[str, str], str] = {}
 
 
 def _load(name: str) -> dict[str, Any]:
@@ -39,6 +41,22 @@ def s3_consumer(name: str = "file-mcp", *, namespace: str = "files") -> dict[str
     document["name"] = name
     document["summary"] = f"{name} keeps files in S3."
     document["mcp"]["namespace"] = namespace
+    return document
+
+
+def secrets_consumer(name: str = "box", *, optional: bool = False) -> dict[str, Any]:
+    document = _load("file-mcp.keystone-service.yaml")
+    document["name"] = name
+    document["summary"] = f"{name} may use the shared secrets service."
+    need: dict[str, Any] = {
+        "kind": "secrets",
+        "version": 1,
+        "namespace": f"stdio-box/{name}",
+        "bind_env": {"url": "SECRETS_URL", "token": "SECRETS_TOKEN"},
+    }
+    if optional:
+        need["optional"] = True
+    document["needs"] = [need]
     return document
 
 
@@ -79,6 +97,13 @@ def s3_provider(name: str = "minio") -> dict[str, Any]:
     document = _load("minio.keystone-service.yaml")
     document["name"] = name
     document["summary"] = f"{name} provides s3/v1."
+    return document
+
+
+def secrets_provider(name: str = "secrets-service") -> dict[str, Any]:
+    document = _load("secrets-service.keystone-service.yaml")
+    document["name"] = name
+    document["summary"] = f"{name} provides secrets/v1."
     return document
 
 
@@ -223,6 +248,27 @@ class Lab:
             if tuple(args[:2]) == ("docker", "run"):
                 if lab.provision_code != 0:
                     return CommandResult(tuple(args), lab.provision_code, "", lab.provision_stderr)
+                if "--entrypoint" in args:
+                    entry = args[args.index("--entrypoint") + 1]
+                    if entry == "cat":
+                        out_host = next(
+                            item[: -len(":/out")] for item in args if item.endswith(":/out")
+                        )
+                        name = Path(args[-1]).name
+                        token_path = Path(out_host) / name
+                        key = (out_host, name.removesuffix(".secret"))
+                        text = _SECRETS_ROOT_READ.get(key, "")
+                        if not text and token_path.is_file():
+                            text = token_path.read_text(encoding="utf-8")
+                        return CommandResult(tuple(args), 0 if text else 1, text, "")
+                    if entry == "rm":
+                        out_host = next(
+                            item[: -len(":/out")] for item in args if item.endswith(":/out")
+                        )
+                        name = Path(args[-1]).name
+                        Path(out_host, name).unlink(missing_ok=True)
+                        _SECRETS_ROOT_READ.pop((out_host, name.removesuffix(".secret")), None)
+                        return CommandResult(tuple(args), 0, "", "")
                 return CommandResult(tuple(args), 0, _provision_json(list(args)) + "\n", "")
             # Everything else (compose up/config/version, image inspect, container
             # health) goes through the same fake Docker the plain-service deploy
@@ -346,6 +392,21 @@ def _provision_json(args: list[str]) -> str:
         return args[args.index(flag) + 1]
 
     consumer = option("--consumer")
+    if "--namespace" in args:
+        out_host = next(item[: -len(":/out")] for item in args if item.endswith(":/out"))
+        secret_path = Path(out_host) / f"{consumer}.secret"
+        secret_path.parent.mkdir(parents=True, exist_ok=True)
+        token = "sst_test_" + ("x" * 24)
+        secret_path.write_text(token + "\n", encoding="utf-8")
+        secret_path.chmod(0o200)
+        _SECRETS_ROOT_READ[(out_host, consumer)] = token + "\n"
+        return json.dumps(
+            {
+                "interface": "secrets/v1",
+                "url": "http://ignored:9999/api/secrets",
+                "token_file": option("--secret-file"),
+            }
+        )
     if "--endpoint" in args:
         payload: dict[str, Any] = {
             "interface": "s3/v1",
@@ -390,6 +451,29 @@ def s3_report(
         warnings=[],
         error=error,
         missing=missing or [],
+    )
+
+
+def secrets_report(
+    *,
+    exit_code: int = 0,
+    code: str | None = None,
+    message: str = "probe failed",
+    missing: list[str] | None = None,
+):
+    from keystonectl.resources.secrets_probe import ProbeError, SecretsProbeReport
+
+    error = None if code is None else ProbeError(code, message, retryable=exit_code == 3)
+    return SecretsProbeReport(
+        ok=exit_code == 0,
+        exit_code=exit_code,
+        url="http://secrets.example/api/secrets",
+        checks={"health": "ok"} if exit_code == 0 else {},
+        warnings=[],
+        error=error,
+        missing=missing or [],
+        backend="local-sqlite" if exit_code == 0 else None,
+        schema_version=1 if exit_code == 0 else None,
     )
 
 
@@ -457,8 +541,12 @@ def install_scripted_probe(monkeypatch, kind: str, reports: list[Any]) -> list[d
             report.checked_via = endpoint
         return report
 
-    name = "probe_s3" if kind == "s3" else "probe_postgres"
-    monkeypatch.setattr(f"keystonectl.resources.binding.{name}", fake)
+    probe_names = {
+        "s3": "probe_s3",
+        "postgres": "probe_postgres",
+        "secrets": "probe_secrets",
+    }
+    monkeypatch.setattr(f"keystonectl.resources.binding.{probe_names[kind]}", fake)
     return calls
 
 

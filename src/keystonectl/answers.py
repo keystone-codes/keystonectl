@@ -83,6 +83,34 @@ QUESTION_TEMPLATES: dict[str, Question] = {
         "choice",
         help="Answer source/name, for example keystone-codes/postgres.",
     ),
+    "KEYSTONE_SETUP_RESOURCE_SECRETS": Question(
+        "KEYSTONE_SETUP_RESOURCE_SECRETS",
+        "Where should the package keep its secrets: in a secrets service you already run, "
+        "for example Keystone (external), or in a new keystone-secrets service on this "
+        "server (catalog)?",
+        "choice",
+        choices=("external", "catalog"),
+        help="Answer external or catalog.",
+    ),
+    "KEYSTONE_SETUP_RESOURCE_SECRETS_PACKAGE": Question(
+        "KEYSTONE_SETUP_RESOURCE_SECRETS_PACKAGE",
+        "Which secrets provider from the catalogs should be installed?",
+        "choice",
+        help="Answer source/name, for example keystone-codes/secrets-service.",
+    ),
+    "KEYSTONE_SETUP_SECRETS_URL": Question(
+        "KEYSTONE_SETUP_SECRETS_URL",
+        "Secrets service URL without /v1 (for example http://keystone-backend:8000/api/secrets).",
+        "text",
+        help="Example: http://keystone-backend:8000/api/secrets",
+    ),
+    "KEYSTONE_SETUP_SECRETS_TOKEN_FILE": Question(
+        "KEYSTONE_SETUP_SECRETS_TOKEN_FILE",
+        "Path to a mode 600 file with the sst_ token for this package.",
+        "file",
+        secret=True,
+        help="Example: /home/operator/secrets-token",
+    ),
     "KEYSTONE_SETUP_S3_ENDPOINT": Question(
         "KEYSTONE_SETUP_S3_ENDPOINT",
         "S3 endpoint URL (for example https://s3.amazonaws.com).",
@@ -207,6 +235,13 @@ QUESTION_TEMPLATES: dict[str, Question] = {
     "KEYSTONE_SETUP_SERVICE_{PKG}_POSTGRES_URL_FILE": Question(
         "KEYSTONE_SETUP_SERVICE_{PKG}_POSTGRES_URL_FILE",
         "Path to a mode 600 file with a postgresql:// URL for package {PKG}.",
+        "file",
+        secret=True,
+    ),
+    "KEYSTONE_SETUP_SERVICE_{PKG}_SECRETS_TOKEN_FILE": Question(
+        "KEYSTONE_SETUP_SERVICE_{PKG}_SECRETS_TOKEN_FILE",
+        "Path to a mode 600 file with the sst_ token for package {PKG}. "
+        "Overrides KEYSTONE_SETUP_SECRETS_TOKEN_FILE.",
         "file",
         secret=True,
     ),

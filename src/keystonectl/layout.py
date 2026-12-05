@@ -1719,6 +1719,10 @@ def _resource_errors(
         unknown = set(params) - {"endpoint", "region", "path_style"}
         for field in sorted(unknown):
             errors.append(f"{prefix}.params: unknown field {field!r}")
+    if isinstance(params, dict) and kind == "secrets":
+        unknown = set(params) - {"url"}
+        for field in sorted(unknown):
+            errors.append(f"{prefix}.params: unknown field {field!r}")
     consumers = resource.get("consumers")
     if isinstance(consumers, list):
         for consumer_index, consumer in enumerate(consumers):

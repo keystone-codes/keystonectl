@@ -68,6 +68,7 @@ _CONTRACTS: tuple[str, ...] = ("upstream-registry/1", "identity-assertion/1")
 _PROVISION_FOR_KIND: dict[str, str] = {
     "s3": "bucket_and_user",
     "postgres": "database_and_user",
+    "secrets": "token",
 }
 _LATEST_TAG_RE = re.compile(r":latest(?:@|$)")
 _RESERVED_NAME_RE = re.compile(r"^keystone(?:-|$)")
@@ -730,13 +731,15 @@ def _needs(document: dict[str, Any], containers: object, report: _Report) -> Non
         if not isinstance(item, dict):
             continue
         kind = item.get("kind")
-        if kind in ("s3", "postgres"):
+        from keystonectl.resources.interfaces import INTERFACES
+
+        if kind in INTERFACES:
             if kind in seen_kinds:
                 path = f"needs[{index}].kind"
                 report.add(path, f"{path}: only one {kind} resource per package")
             else:
                 seen_kinds.add(kind)
-        if kind == "s3" and "extensions" in item:
+        if kind != "postgres" and "extensions" in item:
             path = f"needs[{index}].extensions"
             report.add(path, f"{path}: only postgres resources take extensions")
         targets = item.get("containers")
@@ -773,7 +776,8 @@ def _semantic_resource(document: dict[str, Any], report: _Report) -> None:
             f"provision.per_consumer: '{per_consumer}' does not match provides.kind "
             f"'{provides_kind}'",
         )
-    _admin_env(provision.get("admin_env"), containers, role, report)
+    if provision.get("admin_env") is not None:
+        _admin_env(provision.get("admin_env"), containers, role, report)
 
 
 def _admin_env(

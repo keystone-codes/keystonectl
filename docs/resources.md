@@ -1,6 +1,6 @@
 # Resources
 
-A service package can declare `needs`. Each entry names a resource kind (`s3` or `postgres`), interface version `1`, and the environment names that package wants (`bind_env`). keystonectl binds every need to one resource of that kind for the whole installation.
+A service package can declare `needs`. Each entry names a resource kind (`s3`, `postgres`, or `secrets`), interface version `1`, and the environment names that package wants (`bind_env`). keystonectl binds every need to one resource of that kind for the whole installation. A need may set `optional: true` (see [Optional needs](#optional-needs)).
 
 There are two ways to satisfy a need:
 
@@ -19,6 +19,15 @@ The first plan of a package with `needs` asks:
 | `KEYSTONE_SETUP_RESOURCE_POSTGRES` | `external` or `catalog` |
 | `KEYSTONE_SETUP_RESOURCE_S3_PACKAGE` | `source/name`, when more than one S3 provider is in the catalogs |
 | `KEYSTONE_SETUP_RESOURCE_POSTGRES_PACKAGE` | `source/name`, when more than one PostgreSQL provider is in the catalogs |
+| `KEYSTONE_SETUP_RESOURCE_SECRETS` | `external` or `catalog` |
+| `KEYSTONE_SETUP_RESOURCE_SECRETS_PACKAGE` | `source/name`, when more than one secrets provider is in the catalogs |
+
+External secrets service:
+
+| Variable | Meaning |
+|---|---|
+| `KEYSTONE_SETUP_SECRETS_URL` | Service root without `/v1` (for example `http://keystone-backend:8000/api/secrets`). |
+| `KEYSTONE_SETUP_SECRETS_TOKEN_FILE` | Mode 600 file with one `sst_` token for this package. |
 
 External S3, asked once for the installation unless noted:
 
@@ -43,7 +52,7 @@ External PostgreSQL:
 | `KEYSTONE_SETUP_POSTGRES_PASSWORD_FILE` | Mode 600 file with the password. | |
 | `KEYSTONE_SETUP_POSTGRES_URL_FILE` | Mode 600 file with one `postgresql://…` URL. When set, the other PostgreSQL questions are skipped. `sslmode` in the URL is required. | |
 
-A name that starts with `KEYSTONE_SETUP_SERVICE_<PKG>_` overrides the general value for that package only. `<PKG>` is the package name in upper case with `-` replaced by `_`. The overrides are `S3_BUCKET`, `S3_ACCESS_KEY_FILE`, `S3_SECRET_KEY_FILE`, `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD_FILE`, and `POSTGRES_URL_FILE`. When the override is missing, the question shows the general name.
+A name that starts with `KEYSTONE_SETUP_SERVICE_<PKG>_` overrides the general value for that package only. `<PKG>` is the package name in upper case with `-` replaced by `_`. The overrides are `S3_BUCKET`, `S3_ACCESS_KEY_FILE`, `S3_SECRET_KEY_FILE`, `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD_FILE`, `POSTGRES_URL_FILE`, and `SECRETS_TOKEN_FILE`. When the override is missing, the question shows the general name.
 
 Secrets never go on the command line, in `--set`, in logs, in `--json`, or in `services.lock.yaml`. Pass a mode 600 file that you own. `--set` refuses any name ending in `_FILE`.
 
@@ -53,7 +62,7 @@ The consumer receives `packages/<package>.env` (mode 600) with the names from `b
 
 A catalog provider's admin credentials stay in `packages/<provider>.env`.
 
-`services.lock.yaml` records the resource address (endpoint, region, and path style, or host, port, and sslmode) and the consumer's bucket or database name. It does not record access keys, passwords, or URLs.
+`services.lock.yaml` records the resource address (endpoint, region, and path style; host, port, and sslmode; or for `secrets` the service `url` and the consumer's `namespace`). It does not record access keys, passwords, connection URLs, or secrets tokens. For `secrets`, the `sst_` token is written as the **value** of the variable named in `bind_env.token` in `packages/<package>.env` (mode 600).
 
 Removing a service drops it from `resources[].consumers`. The bucket, database, and user are kept. When the last consumer goes, `provider_unused` says so; removing the provider warns `provider_data_kept`. Removing a provider that still has consumers is refused (`resource_in_use`).
 
@@ -87,7 +96,7 @@ Packages that both declare `secrets[].generate` and named volumes (section S std
 
 ## Provider contract
 
-`provision.sh` is the same shape for `s3/v1` and `postgres/v1`. keystonectl runs it after the provider is healthy. Secrets are not arguments and not an env file. Each `provision.admin_env` name is passed as `-e NAME` with no `=`. The value is in the environment of `docker run`.
+`provision.sh` is the same entrypoint for `s3/v1`, `postgres/v1`, and `secrets/v1`. keystonectl runs it after the provider is healthy. For `s3` and `postgres`, secrets are not arguments; each `provision.admin_env` name is passed as `-e NAME` with no `=`, and the value is in the environment of `docker run`. For `secrets/v1` there is no `admin_env`; the script receives the provider data volumes and issues the consumer token itself (see below).
 
 ```
 docker run --rm --network keystone-resources \
@@ -102,9 +111,11 @@ S3 arguments: `--endpoint http://<provider>-<container>:<port>`.
 
 PostgreSQL arguments: `--host <provider>-<container> --port <port> --database <ident> --extensions <a,b>` or `--extensions` with an empty value. `<ident>` is the package name with `-` replaced by `_`.
 
+Secrets arguments: `--name <registry entry> --namespace <needs[].namespace>`. Provider named volumes are mounted at the same paths as the running provider. The script must write the `sst_` token to `--secret-file`; keystonectl does not pre-create that file. Repeat issue with the same `--name` must revoke earlier tokens with that name.
+
 The installer does not pass `--region`, `--sslmode`, or `--ready-timeout`.
 
-`<tmp>` is mode 700 and is removed when the script returns. `<package>.secret` is mode 600. If the consumer already has a secret (the `secret_key` or `password` binding, or the password inside a `url` binding), that value is reused. Otherwise the file contains `token_hex(32)`. The secret file is the desired secret. A repeat with the same value changes nothing; a different value replaces the consumer's key or password. `service apply` keeps passing the saved value.
+`<tmp>` is mode 700 for `s3` and `postgres`, mode 733 for `secrets`, and is removed when the script returns. For `s3` and `postgres`, `<package>.secret` is mode 600. If the consumer already has a secret (the `secret_key` or `password` binding, or the password inside a `url` binding), that value is reused. Otherwise keystonectl prewrites the file with `token_hex(32)`. The secret file is the desired secret. A repeat with the same value changes nothing; a different value replaces the consumer's key or password. `service apply` keeps passing the saved value. For `secrets`, keystonectl does **not** pre-create `<package>.secret`; the provision script writes the `sst_` token (typically mode 600 as another user). keystonectl reads it back as root in a short `docker run`, removes the file, and does not reuse a previous token from `existing_consumer_secret`.
 
 Stdout is one JSON object, on its last non-empty line.
 
@@ -120,7 +131,13 @@ PostgreSQL:
 {"interface": "postgres/v1", "host": "", "port": 5432, "database": "", "user": "", "sslmode": "disable", "password_file": "/out/<package>.secret", "extensions": []}
 ```
 
-A provider on the Docker network reports `sslmode: disable`. keystonectl reads the secret back from `/out/<package>.secret`, not from stdout.
+Secrets stdout (the `url` field is ignored; keystonectl sets the consumer URL):
+
+```json
+{"interface": "secrets/v1", "url": "", "token_file": "/out/<package>.secret"}
+```
+
+A provider on the Docker network reports `sslmode: disable`. For `s3` and `postgres`, keystonectl reads the secret back from `/out/<package>.secret`, not from stdout. For `secrets`, the script alone writes the token file.
 
 Exit codes:
 
@@ -134,8 +151,12 @@ Anything that is not JSON, has the wrong `interface`, or omits a field is `provi
 
 ## Rotating a consumer secret
 
-`service rotate-secret <name> <kind>` replaces the bucket key or database password of one catalog consumer. `<name>` is the installed service and `<kind>` is `s3` or `postgres`. The command confirms with `KEYSTONE_SETUP_SERVICE_<NAME>_CONFIRM_ROTATE=yes`, generates a new secret, runs provision with that secret, updates the service env file, checks access, and recreates the containers that receive the file. It does not print the secret. `service apply` still reuses the saved secret.
+`service rotate-secret <name> <kind>` replaces the bucket key or database password of one catalog consumer. `<name>` is the installed service and `<kind>` is `s3` or `postgres`. `secrets` is not supported: revoke the token on the secrets service, then remove and install the package again. The command confirms with `KEYSTONE_SETUP_SERVICE_<NAME>_CONFIRM_ROTATE=yes`, generates a new secret, runs provision with that secret, updates the service env file, checks access, and recreates the containers that receive the file. It does not print the secret. `service apply` still reuses the saved secret.
 
 An external binding is refused (`rotate_external_unsupported`). keystonectl did not create that key. Remove the service and install it again with the new secret. A second apply does not pick up a new `KEYSTONE_SETUP_<KIND>_…_FILE` answer while the env file is already complete.
 
 If the access check fails, the previous secret is written back and the error is `rotate_failed` (retryable). If that write-back also fails, the env files hold the new secret and the provider is in an unknown state; run `service apply <name>`.
+
+## Optional needs
+
+When `needs[].optional` is `true` and the operator gave no `KEYSTONE_SETUP_RESOURCE_<KIND>`, keystonectl does not ask, does not write resource variables, and warns `optional_resource_skipped`. When a shared resource appears later, `optional_resource_now_bound` warns that local accounts are not migrated. Details: [spec/resources/secrets-v1.md](spec/resources/secrets-v1.md).

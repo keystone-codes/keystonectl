@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Resource kind `secrets/v1` with `needs[].namespace`, optional needs, catalog `provision.per_consumer: token`, and `secrets_probe`.
+- Secrets setup questions plus warnings and errors for optional skips, plain HTTP, probe failures, and invalid URLs.
 - A package may set `identity.alg` to `HS256` (the default) or `ES256`, with `jwks_url_env` and `issuer_env` instead of `secret_env`.
 - An `ES256` package is registered with `auth.identity_alg` and receives no identity secret.
 - Installing an `ES256` package checks the gateway JWKS before it writes files.

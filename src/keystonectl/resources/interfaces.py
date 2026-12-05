@@ -1,4 +1,4 @@
-"""s3/v1 and postgres/v1 binding interfaces."""
+"""s3/v1, postgres/v1 and secrets/v1 binding interfaces."""
 
 from __future__ import annotations
 
@@ -51,6 +51,8 @@ def _render(kind: str, values: Mapping[str, str]) -> dict[str, str]:
                 sslmode=rendered.get("sslmode") or "require",
             )
         )
+    if kind == "secrets" and "url" in rendered:
+        rendered["url"] = rendered["url"].rstrip("/")
     return rendered
 
 
@@ -72,4 +74,13 @@ POSTGRES_V1 = ResourceInterface(
     consumer_params=("database", "user", "password"),
 )
 
-INTERFACES = {"s3": S3_V1, "postgres": POSTGRES_V1}
+SECRETS_V1 = ResourceInterface(
+    kind="secrets",
+    version=1,
+    params=("url", "token"),
+    secret_params=frozenset({"token"}),
+    resource_params=("url",),
+    consumer_params=("token",),
+)
+
+INTERFACES = {"s3": S3_V1, "postgres": POSTGRES_V1, "secrets": SECRETS_V1}
