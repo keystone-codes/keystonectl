@@ -191,6 +191,53 @@ def _friendly(document: dict[str, Any], report: _Report) -> None:
             _friendly_container(role, container, report)
 
     _friendly_image(document.get("provision"), ("provision", "image"), "provision.image", report)
+    _friendly_identity(document, report)
+
+
+def _friendly_identity(document: dict[str, Any], report: _Report) -> None:
+    """Replace unclear if/then failures for ``identity.alg`` with one sentence each."""
+
+    identity = document.get("identity")
+    if not isinstance(identity, dict):
+        return
+    if identity.get("alg") == "ES256":
+        if "secret_env" in identity:
+            report.add("identity.secret_env", "identity.secret_env is not used with alg ES256")
+        if "jwks_url_env" not in identity or "issuer_env" not in identity:
+            report.add(
+                "identity.jwks_url_env",
+                "identity.jwks_url_env and identity.issuer_env are required with alg ES256",
+            )
+        return
+    if "jwks_url_env" in identity or "issuer_env" in identity:
+        report.add(
+            "identity.jwks_url_env",
+            "identity.jwks_url_env and identity.issuer_env are not used with alg HS256",
+        )
+
+
+def _rewrite_identity(error: Any, path_t: tuple[Any, ...], report: _Report) -> bool:
+    """Consume a raw if/then message that names ``False schema`` or a bare required property."""
+
+    if not path_t or path_t[0] != "identity":
+        return False
+    schema_path = [str(part) for part in error.schema_path]
+    if error.schema is False and "then" in schema_path:
+        report.add("identity.secret_env", "identity.secret_env is not used with alg ES256")
+        return True
+    if error.schema is False and "else" in schema_path:
+        report.add(
+            "identity.jwks_url_env",
+            "identity.jwks_url_env and identity.issuer_env are not used with alg HS256",
+        )
+        return True
+    if error.validator == "required" and "then" in schema_path:
+        report.add(
+            "identity.jwks_url_env",
+            "identity.jwks_url_env and identity.issuer_env are required with alg ES256",
+        )
+        return True
+    return False
 
 
 def _friendly_container(role: str, container: dict[str, Any], report: _Report) -> None:
@@ -264,6 +311,8 @@ def _schema_errors(document: dict[str, Any], report: _Report) -> None:
         if error.schema is False and any(
             error.instance is value for value in report.false_instances
         ):
+            continue
+        if _rewrite_identity(error, path_t, report):
             continue
         if error.validator == "additionalProperties":
             _additional_properties(error, path_t, report)
@@ -498,7 +547,7 @@ def _installer_names(role: str, container: dict[str, Any], document: dict[str, A
             names.append(bearer)
         identity = document.get("identity")
         if isinstance(identity, dict):
-            for key in ("secret_env", "audience_env"):
+            for key in ("secret_env", "audience_env", "jwks_url_env", "issuer_env"):
                 value = identity.get(key)
                 if isinstance(value, str):
                     names.append(value)

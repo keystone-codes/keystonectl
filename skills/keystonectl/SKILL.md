@@ -317,6 +317,8 @@ Right after install, `tools_unreachable` is expected until an administrator adds
 
 A box is one `stdio-box`: a third-party stdio server behind the gateway. Each person, service, or role has its own account in that box. The gateway is the only gate. The box checks the gateway bearer and the signed identity assertion. Call the box only through keystone-mcp. It has no direct address.
 
+Packages on stdio-box 0.4.0 and newer require the gateway signing key. Without it, installation stops with `identity_signing_key_missing`.
+
 Read package names from `catalog list`, not from memory. The stdio-box packages are `atlassian`, `notion`, `tavily`, `yandex-tracker`, and `yandex-wiki`. The tool prefix is the namespace from `service status` (`result.services[].namespace`): `yandex-tracker` publishes `yandex_tracker_*`, and `yandex-wiki` publishes `yandex_wiki_*`.
 
 If a service (for example backend) should use the box, it comes to the gateway as a client with its own service account, its own profile, and a binding `user:svc:<name>`.
@@ -450,6 +452,9 @@ Match `error.id`. Code and `retryable` are the registry values. Say the sentence
 | `resource_not_bound` | 3 | false | This service is not bound to that resource. | Pass a kind this service lists, s3 or postgres. |
 | `rotate_external_unsupported` | 3 | false | An external resource secret cannot be rotated from here. | Remove the service and install it again. |
 | `rotate_failed` | 3 | true | The secret could not be rotated. | Run the command again. |
+| `identity_signing_key_missing` | 3 | false | keystone-mcp has no ES256 signing key, so it publishes no JWKS. | Set KEYSTONE_MCP_IDENTITY_SIGNING_KEY (EC P-256 PEM: openssl ecparam -name prime256v1 -genkey -noout / openssl pkcs8 -topk8 -nocrypt) in <env_file> and restart keystone-mcp. Without it keystone-mcp publishes no JWKS and the package refuses every call. |
+| `identity_jwks_unreachable` | 3 | true | The package could not reach keystone-mcp's JWKS. | Add the keystone-mcp service name to KEYSTONE_MCP_ALLOWED_HOSTS and restart keystone-mcp, then run the command again. |
+| `identity_issuer_unknown` | 3 | false | KEYSTONE_MCP_BASE_URL of keystone-mcp is missing or not an http(s) URL. | Set KEYSTONE_MCP_BASE_URL in keystone-mcp's env file. |
 | `internal_error` | 3 | false | An unexpected error occurred. | Report this with the command and the keystonectl version. |
 
 When `service apply` ends in `service_unhealthy` or `init_failed`, read `result.rollback` and tell the operator what is left. With `lock_entry` `dropped`, the containers in `containers` were stopped and removed, the package is not in `services.lock.yaml`, and only data stays: the resource, its env file, the secrets, volumes, buckets, and databases. With `lock_entry` `kept`, the service was installed before, its files were restored, and its containers were not touched. Running the command again is safe and does not ask about the resource a second time.
@@ -519,6 +524,7 @@ Warnings stay on code 0. Retell them. Do not hide them behind "done".
 | `package_name_shadowed` | 0 | false | A package name now exists in more than one catalog. | Install it by full name source/name. |
 | `bundle_name_shadowed` | 0 | false | A bundle name now exists in more than one catalog. | Install it by full name source/name. |
 | `tools_snapshot_missing` | 0 | false | The package lists only the creds_* tools. | Run wrap-stdio again without --no-discovery. |
+| `identity_jwks_unchecked` | 0 | false | keystone-mcp is not running; the JWKS was not checked. | Start keystone-mcp and run the command again to check the JWKS. |
 
 ## Examples
 

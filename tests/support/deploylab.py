@@ -71,6 +71,8 @@ class DockerBox:
         self.init_fail: set[str] = set()
         self.started: list[str] = []
         self.inspect_health = "healthy"
+        self.jwks_code = 0
+        self.jwks_stdout = "keys:1\n"
 
     def __call__(self, args, **_kwargs) -> CommandResult:
         if self.daemon:
@@ -107,6 +109,8 @@ class DockerBox:
                     code, err = self.catalog_script.pop(0)
                     return CommandResult(tuple(args), code, "", err)
                 return CommandResult(tuple(args), self.catalog_code, "", self.catalog_stderr)
+            if any("keystone-identity-jwks" in str(item) for item in args):
+                return CommandResult(tuple(args), self.jwks_code, self.jwks_stdout, "")
             return CommandResult(tuple(args), self.validate_code, "", self.validate_stderr)
         if args[0] == "docker" and args[1] == "info":
             return CommandResult(tuple(args), 0, "ok\n", "")

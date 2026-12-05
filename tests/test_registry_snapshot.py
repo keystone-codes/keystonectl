@@ -370,3 +370,32 @@ def test_snapshot_created_when_missing(tmp_path: Path) -> None:
     assert result.code == 0, result.error
     assert (root / "keystonectl" / "catalog-snapshot.yaml").is_file()
     assert "files_create_upload_url" in (root / "keystonectl" / "catalog-snapshot.yaml").read_text()
+
+
+def test_registry_entry_es256_has_identity_alg_and_no_secret() -> None:
+    from keystonectl.generate.registry import registry_entry
+
+    manifest = _load("file-mcp")
+    manifest["identity"] = {
+        "signed_assertion": "required",
+        "alg": "ES256",
+        "jwks_url_env": "BOX_IDENTITY_JWKS_URL",
+        "issuer_env": "BOX_IDENTITY_ISSUER",
+        "audience_env": "BOX_IDENTITY_AUDIENCE",
+    }
+    entry = registry_entry(manifest, namespace="files", registry_name="file-mcp")
+    assert list(entry["auth"]) == ["bearer_env", "identity_alg"]
+    assert entry["auth"] == {
+        "bearer_env": "KEYSTONE_MCP_UPSTREAM_FILES_BEARER",
+        "identity_alg": "ES256",
+    }
+
+
+def test_registry_entry_hs256_unchanged() -> None:
+    from keystonectl.generate.registry import registry_entry
+
+    manifest = _load("docs-service")
+    entry = registry_entry(manifest, namespace="docs", registry_name="docs-service")
+    golden = yaml.safe_load((GOLDEN / "upstreams.yaml").read_text(encoding="utf-8"))
+    assert entry["auth"] == golden["entries"][0]["auth"]
+    assert "identity_alg" not in entry["auth"]

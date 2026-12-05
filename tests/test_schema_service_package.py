@@ -792,3 +792,79 @@ def test_cli_exit_codes(tmp_path: Path) -> None:
     assert failed.returncode == 1
     assert "version:" in failed.stdout
     assert failed.stderr == ""
+
+
+def _es256_service() -> dict:
+    document = _service()
+    document["identity"] = {
+        "signed_assertion": "required",
+        "alg": "ES256",
+        "jwks_url_env": "BOX_IDENTITY_JWKS_URL",
+        "issuer_env": "BOX_IDENTITY_ISSUER",
+        "audience_env": "FILE_MCP_REGISTRY_NAME",
+    }
+    return document
+
+
+def test_identity_default_is_hs256_and_old_manifests_pass() -> None:
+    from keystonectl.generate.identity import identity_alg
+
+    document = _service()
+    assert "alg" not in document["identity"]
+    assert identity_alg(document) == "HS256"
+    assert manifest_errors(document) == []
+    explicit = _service()
+    explicit["identity"]["alg"] = "HS256"
+    assert identity_alg(explicit) == "HS256"
+    assert manifest_errors(explicit) == []
+    root = Path(__file__).resolve().parents[1]
+    paths = sorted((root / "docs" / "spec" / "examples").glob("*.keystone-service.yaml"))
+    paths += sorted((root / "tests" / "data").rglob("keystone-service.yaml"))
+    paths += sorted((root / "tests" / "e2e").rglob("keystone-service.yaml"))
+    assert paths
+    for path in paths:
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert manifest_errors(loaded) == [], path.name
+        identity = loaded.get("identity") if isinstance(loaded, dict) else None
+        if isinstance(identity, dict):
+            assert "alg" not in identity
+
+
+def test_identity_es256_requires_jwks_and_issuer() -> None:
+    document = _es256_service()
+    assert manifest_errors(document) == []
+    del document["identity"]["jwks_url_env"]
+    del document["identity"]["issuer_env"]
+    errors = manifest_errors(document)
+    assert "identity.jwks_url_env and identity.issuer_env are required with alg ES256" in errors
+
+
+def test_identity_es256_forbids_secret_env() -> None:
+    document = _es256_service()
+    document["identity"]["secret_env"] = "FILE_MCP_IDENTITY_SECRET"
+    errors = manifest_errors(document)
+    assert "identity.secret_env is not used with alg ES256" in errors
+    assert not any("False schema" in item for item in errors)
+
+
+def test_identity_hs256_forbids_jwks_fields() -> None:
+    document = _service()
+    document["identity"]["jwks_url_env"] = "BOX_IDENTITY_JWKS_URL"
+    document["identity"]["issuer_env"] = "BOX_IDENTITY_ISSUER"
+    errors = manifest_errors(document)
+    assert "identity.jwks_url_env and identity.issuer_env are not used with alg HS256" in errors
+    assert not any("False schema" in item for item in errors)
+
+
+def test_identity_alg_enum() -> None:
+    document = _service()
+    document["identity"]["alg"] = "RS256"
+    errors = manifest_errors(document)
+    assert any("identity.alg" in item and "RS256" in item for item in errors)
+
+
+def test_es256_names_are_installer_names() -> None:
+    document = _es256_service()
+    document["identity"]["jwks_url_env"] = "FILE_MCP_MAX_BYTES"
+    errors = manifest_errors(document)
+    assert any("duplicate variable FILE_MCP_MAX_BYTES" in item for item in errors)

@@ -741,6 +741,31 @@ ERRORS: dict[str, ErrorSpec] = dict(
             "Run the command again.",
         ),
         _e(
+            "identity_signing_key_missing",
+            3,
+            False,
+            "keystone-mcp has no ES256 signing key, so it publishes no JWKS.",
+            "Set KEYSTONE_MCP_IDENTITY_SIGNING_KEY (EC P-256 PEM: "
+            "openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt) "
+            "in <env_file> and restart keystone-mcp. Without it keystone-mcp publishes no JWKS "
+            "and the package refuses every call.",
+        ),
+        _e(
+            "identity_jwks_unreachable",
+            3,
+            True,
+            "The package could not reach keystone-mcp's JWKS.",
+            "Add the keystone-mcp service name to KEYSTONE_MCP_ALLOWED_HOSTS and restart "
+            "keystone-mcp, then run the command again.",
+        ),
+        _e(
+            "identity_issuer_unknown",
+            3,
+            False,
+            "KEYSTONE_MCP_BASE_URL of keystone-mcp is missing or not an http(s) URL.",
+            "Set KEYSTONE_MCP_BASE_URL in keystone-mcp's env file.",
+        ),
+        _e(
             "internal_error",
             3,
             False,
@@ -1058,6 +1083,11 @@ WARNINGS: dict[str, WarningSpec] = dict(
             "tools_snapshot_missing",
             "The package lists only the creds_* tools.",
             "Run wrap-stdio again without --no-discovery.",
+        ),
+        _w(
+            "identity_jwks_unchecked",
+            "keystone-mcp is not running; the JWKS was not checked.",
+            "Start keystone-mcp and run the command again to check the JWKS.",
         ),
     ]
 )

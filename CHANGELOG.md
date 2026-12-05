@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- A package may set `identity.alg` to `HS256` (the default) or `ES256`, with `jwks_url_env` and `issuer_env` instead of `secret_env`.
+- An `ES256` package is registered with `auth.identity_alg` and receives no identity secret.
+- Installing an `ES256` package checks the gateway JWKS before it writes files.
+- A failed JWKS check reports `identity_signing_key_missing`, `identity_jwks_unreachable`, or `identity_issuer_unknown`.
+- A stopped gateway warns `identity_jwks_unchecked` and the install continues.
+
+### Changed
+
+- `package wrap-stdio` writes an `ES256` identity block.
+
 ## [0.2.3] - 2026-11-11
 
 ### Changed

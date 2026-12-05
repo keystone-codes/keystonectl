@@ -621,6 +621,40 @@ def _service_environment(
     return values
 
 
+def keystone_environment(
+    root: Path,
+    layout: Mapping[str, Any],
+    environ: Mapping[str, str],
+) -> dict[str, str]:
+    """Variables the keystone-mcp service sees: environment over env_file (read-only)."""
+
+    service: dict[str, Any] = {}
+    names = layout.get("compose_files")
+    compose_name = ""
+    if isinstance(names, (list, tuple)) and names:
+        compose_name = str(names[0])
+    compose_path = (root / compose_name) if compose_name else None
+    if compose_path is not None and compose_path.is_file():
+        try:
+            text = compose_path.read_text(encoding="utf-8")
+            substituted, _unset = _interpolate(text, _interpolation_env(root, environ))
+            loaded = yaml.safe_load(substituted)
+        except (OSError, yaml.YAMLError):
+            loaded = None
+        if isinstance(loaded, dict):
+            services = loaded.get("services")
+            service_name = str(layout.get("keystone_service") or "")
+            selected = services.get(service_name) if isinstance(services, dict) else None
+            if isinstance(selected, dict):
+                service = selected
+    env_file = layout.get("env_file")
+    if isinstance(env_file, str) and env_file:
+        env_host = root / env_file
+    else:
+        env_host = root / ".env"
+    return _service_environment(root, service, env_host, environ)
+
+
 def _operator_registry(
     root: Path,
     values: Mapping[str, str],

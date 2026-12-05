@@ -28,9 +28,33 @@ Environment variable names are yours; the manifest declares them under `mcp.bear
 
 ### Signed identity: X-Keystone-Identity
 
-On each `tools/call`, Keystone sends a signed JWT in `X-Keystone-Identity`. Verify it with the per-upstream secret the installer generates (`identity.secret_env`), require `aud` to match the registry entry name (`identity.audience_env`), enforce expiry (30 seconds skew is typical), and use only claims from the verified token for authorization inside the tool.
+On each `tools/call`, Keystone sends a signed JWT in `X-Keystone-Identity`. Require `aud` to match the registry entry name (`identity.audience_env`), enforce expiry (30 seconds skew is typical), and use only claims from the verified token for authorization inside the tool.
+
+The default is a shared HMAC secret (`identity.alg` omitted or `HS256`): verify with `identity.secret_env`. A package that must not hold that secret sets `identity.alg: ES256` and verifies with the gateway's public key. See [ES256 (many upstreams, no shared secret)](https://github.com/keystone-codes/keystone-mcp/blob/v0.7.1/docs/connecting-services.md#es256-many-upstreams-no-shared-secret) in keystone-mcp.
 
 Reference implementations live under [examples/keystone-identity](https://github.com/keystone-codes/keystone-mcp/tree/v0.5.0/examples/keystone-identity). Catalog packages must set `identity.signed_assertion: required`.
+
+### ES256 identity: what the operator sets on keystone-mcp
+
+This is the path for a deployment that does not use the `keystone` delivery tool. `keystonectl` does not create the signing key and does not write it.
+
+1. Generate an EC P-256 key and store it with the other keystone-mcp secrets, in the gateway env file (not in the keystonectl managed block):
+
+   ```bash
+   openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt
+   ```
+
+   Put the PEM in `KEYSTONE_MCP_IDENTITY_SIGNING_KEY`, or point `KEYSTONE_MCP_IDENTITY_SIGNING_KEY_FILE` at the file. An empty value means keystone-mcp publishes no JWKS. The command is the one in [keystone-mcp's environment reference](https://github.com/keystone-codes/keystone-mcp/blob/v0.7.1/docs/environment.md).
+
+2. Add the keystone-mcp compose service name to `KEYSTONE_MCP_ALLOWED_HOSTS` (the bare name, or `name:port`). The package fetches `http://<service>:<port>/.well-known/keystone-identity-jwks.json` from the upstream network. An unknown `Host` is answered with 421.
+
+3. Set `KEYSTONE_MCP_BASE_URL` to an `http://` or `https://` URL. The package stores it without the trailing `/` as the issuer.
+
+4. Restart keystone-mcp.
+
+Before install, `keystonectl` refuses when the signing key is unset (`identity_signing_key_missing`), when the service name is not allowed to fetch the JWKS (`identity_jwks_unreachable`), or when `KEYSTONE_MCP_BASE_URL` is missing or not an http(s) URL (`identity_issuer_unknown`). If keystone-mcp is not running, install continues and warns `identity_jwks_unchecked`.
+
+To rotate the key, set the old PEM in `KEYSTONE_MCP_IDENTITY_SIGNING_KEY_PREVIOUS` and the new one in `KEYSTONE_MCP_IDENTITY_SIGNING_KEY`, then follow the wait in the [ES256 section](https://github.com/keystone-codes/keystone-mcp/blob/v0.7.1/docs/connecting-services.md#es256-many-upstreams-no-shared-secret) before clearing the previous key.
 
 ### Passing files and data between services
 
@@ -89,7 +113,20 @@ identity:
   audience_env: YOUR_REGISTRY_NAME
 ```
 
-`keystonectl` generates the secret and registry name, writes them to `packages/<name>.mcp.env`, and configures keystone-mcp to sign assertions the service verifies.
+`HS256` is the default: `keystonectl` generates the secret and registry name, writes them to `packages/<name>.mcp.env`, and configures keystone-mcp to sign assertions the service verifies.
+
+A package that verifies with the gateway public key instead:
+
+```yaml
+identity:
+  signed_assertion: required
+  alg: ES256
+  jwks_url_env: YOUR_IDENTITY_JWKS_URL
+  issuer_env: YOUR_IDENTITY_ISSUER
+  audience_env: YOUR_REGISTRY_NAME
+```
+
+`keystonectl` does not generate an identity secret for that package. The facade receives the JWKS URL, the issuer, and the registry entry name. The operator sets the signing key on keystone-mcp first; see [ES256 identity](#es256-identity-what-the-operator-sets-on-keystone-mcp).
 
 ### needs and requires
 
@@ -260,7 +297,7 @@ Packages without an MCP facade omit `mcp` entirely; `keystonectl` installs them 
 
 Use a box when the server speaks only stdio. One image, [`stdio-box`](https://github.com/keystone-codes/stdio-box/tree/v0.3.0/packages), runs every such server. In that repository each server is a directory `packages/<name>/` with a provider descriptor (`provider.yaml`) and a lock file (`requirements.txt` for `uvx`, or `package-lock.json` beside `package.json` for `npx`).
 
-`keystonectl package wrap-stdio <provider-dir>` asks that image for the server's tools once, then writes `tools.snapshot.json`, `keystone-service.yaml` (with `mcp.tools` filled in), and `policy.example.yaml`. A catalog row points at the directory with `path`, for example `packages/atlassian`, so one repository holds several packages. keystonectl does not know about credential profiles; the command only writes files.
+`keystonectl package wrap-stdio <provider-dir>` asks that image for the server's tools once, then writes `tools.snapshot.json`, `keystone-service.yaml` (with `mcp.tools` filled in), and `policy.example.yaml`. A new manifest uses `identity.alg: ES256` (`BOX_IDENTITY_JWKS_URL`, `BOX_IDENTITY_ISSUER`, `BOX_IDENTITY_AUDIENCE`). Running the command again on a manifest that already exists updates tools and the server command only: it does not rewrite `identity`. An existing HS256 manifest has to be translated by hand. A catalog row points at the directory with `path`, for example `packages/atlassian`, so one repository holds several packages. keystonectl does not know about credential profiles; the command only writes files.
 
 `--derived-image` writes a two-line `Dockerfile` (`FROM` the stdio-box image, `COPY` into `/opt/box/packages/<name>/`) for an author who publishes from their own repository.
 

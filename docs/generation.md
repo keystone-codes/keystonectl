@@ -17,7 +17,7 @@ Paths below use the `docs-service` example in `docs/spec/examples/docs-service.k
 | `docker-compose.packages.yml` | Second Compose file. `docker compose -f docker-compose.yml -f docker-compose.packages.yml`. |
 | `keystonectl/upstreams.yaml` | Upstream registry. One entry per package that has `mcp`. |
 | `keystonectl/catalog-snapshot.yaml` | Tool names keystone-mcp is allowed to publish. |
-| `.env` | `KEYSTONE_MCP_UPSTREAM_<NAMESPACE>_BEARER` and `_IDENTITY_SECRET` inside the managed block. Mode 600. |
+| `.env` | `KEYSTONE_MCP_UPSTREAM_<NAMESPACE>_BEARER` and `_IDENTITY_SECRET` only for packages with HS256 identity, inside the managed block. Mode 600. |
 
 A secret with `generate` that every role declares goes in the shared file. The same name on several roles is one value. The bearer and the assertion secret are not in the shared file.
 

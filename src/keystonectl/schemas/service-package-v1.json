@@ -465,16 +465,46 @@
     "identity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["signed_assertion", "secret_env", "audience_env"],
+      "required": ["signed_assertion", "audience_env"],
       "properties": {
         "signed_assertion": {
           "const": "required"
         },
+        "alg": {
+          "enum": ["HS256", "ES256"]
+        },
         "secret_env": {
+          "$ref": "#/$defs/envName"
+        },
+        "jwks_url_env": {
+          "$ref": "#/$defs/envName"
+        },
+        "issuer_env": {
           "$ref": "#/$defs/envName"
         },
         "audience_env": {
           "$ref": "#/$defs/envName"
+        }
+      },
+      "if": {
+        "properties": {
+          "alg": {
+            "const": "ES256"
+          }
+        },
+        "required": ["alg"]
+      },
+      "then": {
+        "required": ["jwks_url_env", "issuer_env"],
+        "properties": {
+          "secret_env": false
+        }
+      },
+      "else": {
+        "required": ["secret_env"],
+        "properties": {
+          "jwks_url_env": false,
+          "issuer_env": false
         }
       }
     },

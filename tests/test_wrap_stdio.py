@@ -76,6 +76,13 @@ def test_atlassian_package_lints_clean(tmp_path: Path) -> None:
     volumes = {item["name"] for item in document["containers"]["mcp"]["volumes"]}
     assert volumes == {"store", "cache"}
     assert document["public_paths"] == ["/creds/"]
+    assert document["identity"] == {
+        "signed_assertion": "required",
+        "alg": "ES256",
+        "jwks_url_env": "BOX_IDENTITY_JWKS_URL",
+        "issuer_env": "BOX_IDENTITY_ISSUER",
+        "audience_env": "BOX_IDENTITY_AUDIENCE",
+    }
     secret = document["containers"]["mcp"]["secrets"][0]
     assert secret["name"] == "BOX_STORE_KEY"
     assert secret["generate"]["bytes"] == 32
@@ -205,6 +212,7 @@ def test_update_keeps_author_fields(tmp_path: Path) -> None:
     document = yaml.safe_load(after)
     assert document["version"] == "9.9.9"
     assert document["summary"] == "Author summary that must stay."
+    assert document["identity"] == yaml.safe_load(edited)["identity"]
     assert "# author-kept" in after
     assert "jira_delete_issue" in document["mcp"]["tools"]
     assert document["mcp"]["critical"][0] == "jira_delete_issue"
@@ -374,6 +382,17 @@ def test_policy_example_matches_box(tmp_path: Path) -> None:
     assert (directory / "policy.example.yaml").read_text(encoding="utf-8") == _POLICY.read_text(
         encoding="utf-8"
     )
+
+
+def test_manifest_identity_is_es256(tmp_path: Path) -> None:
+    directory = _copy(_ATLASSIAN, tmp_path)
+    assert _wrap(directory).code == 0
+    identity = _manifest(directory)["identity"]
+    assert identity["alg"] == "ES256"
+    assert "secret_env" not in identity
+    assert identity["jwks_url_env"] == "BOX_IDENTITY_JWKS_URL"
+    assert identity["issuer_env"] == "BOX_IDENTITY_ISSUER"
+    assert identity["audience_env"] == "BOX_IDENTITY_AUDIENCE"
 
 
 def test_vendored_schema_hash() -> None:
