@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - `package wrap-stdio` writes an `ES256` identity block.
+- `package wrap-stdio` pins stdio-box 0.4.0 and declares `needs: secrets` with `optional: true`.
 
 ## [0.2.3] - 2026-11-11
 
