@@ -25,10 +25,10 @@ from keystonectl.output import Result
 from keystonectl.resources import schema_text
 
 STDIO_BOX_IMAGE = (
-    "ghcr.io/keystone-codes/stdio-box:0.3.0@sha256:"
-    "fe00911601f626a333897c42efa35f513b8984ca6a73f0dae7809d6f2c7e2ac9"
+    "ghcr.io/keystone-codes/stdio-box:0.4.0@sha256:"
+    "881dda4d683ccf37455501c5966ee70dc5d76620289a926bda71c415b3ea57f0"
 )
-STDIO_BOX_REF = "v0.3.0"
+STDIO_BOX_REF = "v0.4.0"
 PROVIDER_SCHEMA_SHA256 = "4ffc23499879d983dd0fb8028c6f91a92fd6f4799cdd99139b02cc77d99db2b0"
 _DIGEST_PLACEHOLDER = "0" * 64
 _PUBLISHER = "keystone-codes"
@@ -977,7 +977,15 @@ def _render_manifest(
             "      path: /healthz",
             "      interval: 10s",
             "      start_period: 300s",
-            "needs: []",
+            "needs:",
+            "  - kind: secrets",
+            "    version: 1",
+            "    optional: true",
+            f"    namespace: stdio-box/{provider_name}",
+            "    containers: [mcp]",
+            "    bind_env:",
+            "      url: SECRETS_URL",
+            "      token: SECRETS_TOKEN",
             "requires: []",
             "public_paths:",
             "  - /creds/",

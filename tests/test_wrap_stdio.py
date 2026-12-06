@@ -395,6 +395,22 @@ def test_manifest_identity_is_es256(tmp_path: Path) -> None:
     assert identity["audience_env"] == "BOX_IDENTITY_AUDIENCE"
 
 
+def test_manifest_declares_optional_secrets(tmp_path: Path) -> None:
+    directory = _copy(_ATLASSIAN, tmp_path)
+    assert _wrap(directory).code == 0
+    needs = _manifest(directory)["needs"]
+    assert needs == [
+        {
+            "kind": "secrets",
+            "version": 1,
+            "optional": True,
+            "namespace": "stdio-box/atlassian",
+            "containers": ["mcp"],
+            "bind_env": {"url": "SECRETS_URL", "token": "SECRETS_TOKEN"},
+        }
+    ]
+
+
 def test_vendored_schema_hash() -> None:
     data = files("keystonectl").joinpath("schemas/stdio-provider-v1.json").read_bytes()
     assert hashlib.sha256(data).hexdigest() == PROVIDER_SCHEMA_SHA256
