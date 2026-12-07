@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-07
+
 ### Added
 
 - Resource kind `secrets/v1` with `needs[].namespace`, optional needs, catalog `provision.per_consumer: token`, and `secrets_probe`.
@@ -19,7 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - `package wrap-stdio` writes an `ES256` identity block.
-- `package wrap-stdio` pins stdio-box 0.4.0 and declares `needs: secrets` with `optional: true`.
+- `package wrap-stdio` pins stdio-box 0.4.1 and declares `needs: secrets` with `optional: true`.
+- The default catalog is `keystone-codes` at tag `v1.5.0`.
 
 ## [0.2.3] - 2026-11-11
 

@@ -301,7 +301,7 @@ Use a box when the server speaks only stdio. One image, [`stdio-box`](https://gi
 
 `--derived-image` writes a two-line `Dockerfile` (`FROM` the stdio-box image, `COPY` into `/opt/box/packages/<name>/`) for an author who publishes from their own repository.
 
-The image reference written into a new manifest is the digest-pinned stdio-box 0.4.0 release (`ghcr.io/keystone-codes/stdio-box:0.4.0@sha256:881dda4d683ccf37455501c5966ee70dc5d76620289a926bda71c415b3ea57f0`), unless `--derived-image` selects a derived publisher image.
+The image reference written into a new manifest is the digest-pinned stdio-box 0.4.1 release (`ghcr.io/keystone-codes/stdio-box:0.4.1@sha256:bfa44ec897cadd9407e24c608e6545f8a003f4a348a61083f95d8d7e3333f84d`), unless `--derived-image` selects a derived publisher image.
 
 ## Check it locally
 
